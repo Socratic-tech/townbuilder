@@ -1,0 +1,1260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Town Builder for Minecraft Education</title>
+<meta name="description" content="Turn any U.S. town into a Minecraft Education world from real elevation, lake-depth, road and building data, with an optional guided tour.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Pixelify+Sans:wght@600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{
+  --paper:#EDF1EC; --panel:#F8FAF7; --ink:#1E2A23; --muted:#56655C; --line:#C8D2CA;
+  --lake:#2F6E9E; --lake-soft:#D6E5EF; --contour:#8C5A2B; --grass:#4C8A3C; --grass-soft:#DCEAD3; --warn:#9C3B22;
+  --focus:#2F6E9E; --radius:6px;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --paper:#18201C; --panel:#1F2924; --ink:#E6ECE7; --muted:#A3B1A8; --line:#34423A;
+  --lake:#7FB4DA; --lake-soft:#203545; --contour:#D49A61; --grass:#86C070; --grass-soft:#233A25; --warn:#E58B6D; --focus:#7FB4DA; } }
+:root[data-theme="dark"]{ --paper:#18201C; --panel:#1F2924; --ink:#E6ECE7; --muted:#A3B1A8; --line:#34423A;
+  --lake:#7FB4DA; --lake-soft:#203545; --contour:#D49A61; --grass:#86C070; --grass-soft:#233A25; --warn:#E58B6D; --focus:#7FB4DA; }
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--paper);color:var(--ink);font:400 17px/1.5 "Atkinson Hyperlegible",system-ui,sans-serif}
+a{color:var(--lake)}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.app{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(360px,1fr);min-height:100vh}
+.mapcol{position:sticky;top:0;height:100vh;border-right:1px solid var(--line);display:flex;flex-direction:column}
+#map{flex:1;min-height:320px;background:var(--lake-soft)}
+.mapbar{display:flex;gap:8px;padding:12px 16px;background:var(--panel);border-bottom:1px solid var(--line);align-items:center}
+.mapbar input{flex:1}
+.maphint{padding:8px 16px;font-size:14px;color:var(--muted);background:var(--panel);border-top:1px solid var(--line)}
+.side{padding:28px 32px 64px;max-width:720px}
+.brand{font-family:"Pixelify Sans",monospace;font-weight:600;font-size:40px;line-height:1.05;letter-spacing:.5px;margin:0 0 8px;color:var(--grass)}
+.brand span{color:var(--lake)}
+.lede{color:var(--muted);margin:0 0 28px;max-width:60ch}
+ol.steps{list-style:none;margin:0;padding:0;counter-reset:s}
+ol.steps>li{counter-increment:s;position:relative;padding:0 0 28px 52px;border-left:2px dashed var(--line);margin-left:16px}
+ol.steps>li:last-child{border-left-color:transparent}
+ol.steps>li::before{content:counter(s);position:absolute;left:-17px;top:-2px;width:32px;height:32px;display:grid;place-items:center;background:var(--grass);color:#fff;font:600 17px "Pixelify Sans",monospace;border-radius:4px;box-shadow:inset 0 -4px 0 rgba(0,0,0,.22)}
+h2{font-size:21px;margin:0 0 6px;line-height:1.25}
+.step-note{color:var(--muted);margin:0 0 12px;font-size:15px}
+label{display:block;font-weight:700;font-size:15px;margin:12px 0 4px}
+input[type=text],input[type=search],textarea,select{width:100%;font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:8px 10px}
+textarea{min-height:84px;resize:vertical}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.seg button{border:0;border-right:1px solid var(--line);background:var(--panel);color:var(--ink);font:inherit;padding:7px 14px;cursor:pointer}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed=true]{background:var(--grass);color:#fff}
+.checks{display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;margin-top:6px}
+.checks label{font-weight:400;display:flex;gap:8px;align-items:flex-start;margin:0}
+.checks input{margin-top:5px;width:18px;height:18px;accent-color:var(--grass)}
+.facts{font-size:14px;color:var(--muted);margin-top:10px}
+.btn{font:700 16px "Atkinson Hyperlegible",sans-serif;border:0;border-radius:var(--radius);padding:11px 18px;cursor:pointer;background:var(--grass);color:#fff;box-shadow:inset 0 -4px 0 rgba(0,0,0,.2)}
+.btn.secondary{background:var(--panel);color:var(--ink);border:1px solid var(--line);box-shadow:none}
+.btn.lake{background:var(--lake)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.stops{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:12px}
+.stop{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:10px 12px}
+.stop header{display:flex;gap:8px;align-items:center}
+.stop .num{font:600 15px "Pixelify Sans",monospace;background:var(--lake);color:#fff;border-radius:3px;min-width:26px;text-align:center;padding:2px 4px}
+.stop header input{flex:1}
+.stop .tools{display:flex;gap:4px}
+.stop .tools button{border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:4px;padding:2px 8px;cursor:pointer;font:inherit;font-size:14px}
+.stop details summary{cursor:pointer;color:var(--muted);font-size:14px;margin-top:6px}
+.progress{height:10px;background:var(--line);border-radius:3px;overflow:hidden;margin:12px 0 6px}
+.progress i{display:block;height:100%;width:0;background:var(--grass);transition:width .3s}
+.log{font-size:14px;color:var(--muted);max-height:160px;overflow:auto;margin:0;padding:0;list-style:none}
+.log li.err{color:var(--warn);font-weight:700}
+.result{display:none;margin-top:14px;gap:14px;align-items:flex-start}
+.result.on{display:flex;flex-wrap:wrap}
+.result canvas{width:220px;height:220px;image-rendering:pixelated;border:1px solid var(--line);border-radius:4px;background:var(--lake-soft)}
+.drop{border:2px dashed var(--line);border-radius:var(--radius);padding:18px;text-align:center;color:var(--muted);background:var(--panel);cursor:pointer}
+.drop.over{border-color:var(--lake);color:var(--ink)}
+.howto{margin:8px 0 0;padding-left:20px}
+.howto li{margin:4px 0}
+footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid var(--line);padding-top:12px}
+.leaflet-container{font:inherit}
+.stop-pin{background:var(--lake);color:#fff;font:600 14px "Pixelify Sans",monospace;border-radius:3px;display:grid;place-items:center;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.tour-mode #map{cursor:crosshair}
+@media (max-width:900px){
+  .app{grid-template-columns:1fr}
+  .mapcol{position:relative;height:62vh;border-right:0;border-bottom:1px solid var(--line)}
+  .side{padding:20px 16px 48px}
+  .brand{font-size:32px}
+  .checks{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:reduce){ .progress i{transition:none} }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="mapcol">
+    <form class="mapbar" id="searchForm" role="search">
+      <input type="search" id="q" placeholder="Search a town or address (U.S.)" aria-label="Search for a place">
+      <button class="btn secondary" type="submit">Find</button>
+    </form>
+    <div id="map" aria-label="Map. Drag to move the build area."></div>
+    <div class="maphint" id="maphint">Drag the map to center your town inside the frame. Grid lines mark Minecraft chunks (16 × 16 blocks) when you zoom in.</div>
+  </div>
+  <main class="side">
+    <h1 class="brand">Town<span>Builder</span></h1>
+    <p class="lede">Make a Minecraft Education world of a real place: true-to-life hills, rivers and Great Lakes depths, real streets and buildings, and an optional guided tour for students. Every block is one meter.</p>
+    <ol class="steps">
+      <li>
+        <h2>Choose your area</h2>
+        <p class="step-note">Center the frame on the map. Bigger areas take longer to build and to load in class.</p>
+        <label for="wname">World name</label>
+        <input type="text" id="wname" value="My Town" maxlength="40">
+        <label>Size</label>
+        <div class="seg" role="group" aria-label="World size" id="sizeSeg">
+          <button type="button" data-s="1024">1 km</button><button type="button" data-s="2048" aria-pressed="true">2 km</button><button type="button" data-s="3072">3 km</button><button type="button" data-s="4096">4 km</button>
+        </div>
+        <p class="facts" id="facts"></p>
+      </li>
+      <li>
+        <h2>Pick what to include</h2>
+        <p class="step-note">Ground, rivers, lakes and Great Lakes depths are always included.</p>
+        <div class="checks">
+          <label><input type="checkbox" id="fRoads" checked> Roads, sidewalks, bridges and docks</label>
+          <label><input type="checkbox" id="fBuildings" checked> Buildings (with doors and windows)</label>
+          <label><input type="checkbox" id="fTrees" checked> Trees from tree-canopy data</label>
+          <label><input type="checkbox" id="fSigns" checked> Street-name signs at corners</label>
+        </div>
+        <label for="vscale">Hills</label>
+        <select id="vscale"><option value="1">True height (1 block = 1 m)</option><option value="1.5">1.5× taller, easier to see</option><option value="2">2× taller</option></select>
+      </li>
+      <li>
+        <h2>Plan a tour (optional)</h2>
+        <p class="step-note">Each stop becomes a guide character students can talk to, with a button that sends them to the next stop.</p>
+        <button class="btn secondary" type="button" id="addStop" aria-pressed="false">Add stops on the map</button>
+        <ul class="stops" id="stops"></ul>
+      </li>
+      <li>
+        <h2>Build the world</h2>
+        <p class="step-note">Building runs on this computer. Keep this tab open until the download starts.</p>
+        <button class="btn" type="button" id="build">Build world</button>
+        <div class="progress" aria-hidden="true"><i id="bar"></i></div>
+        <ul class="log" id="log" aria-live="polite"></ul>
+        <div class="result" id="result">
+          <canvas id="preview" width="256" height="256" aria-label="Top-down preview of the built world"></canvas>
+          <div>
+            <p id="summary" style="margin:0 0 10px"></p>
+            <button class="btn lake" type="button" id="dlJava">Download Java world (.zip)</button>
+          </div>
+        </div>
+      </li>
+      <li>
+        <h2>Convert it with Chunker</h2>
+        <p class="step-note">Minecraft Education uses the Bedrock format. Chunker is a free converter that runs on your computer.</p>
+        <ol class="howto">
+          <li>Download Chunker from <a href="https://www.chunker.app/" target="_blank" rel="noopener">chunker.app</a> (Mac or Windows).</li>
+          <li>Drag the <b>.zip</b> from step 4 into Chunker.</li>
+          <li>Choose <b>Bedrock</b> as the output and pick the version that matches your Minecraft Education (1.21 works for current versions).</li>
+          <li>Click <b>Convert</b>, then save the <b>.mcworld</b> file.</li>
+        </ol>
+      </li>
+      <li>
+        <h2>Finish for the classroom</h2>
+        <p class="step-note">Drop the .mcworld from Chunker here. This adds the tour guides, turns on coordinates, turns off mobs and night, and names the world. Then double-click the new file to open it in Minecraft Education.</p>
+        <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose the .mcworld file from Chunker">Drop the .mcworld here, or click to choose it</div>
+        <input type="file" id="mcw" accept=".mcworld,.zip" hidden>
+        <ul class="log" id="flog" aria-live="polite"></ul>
+      </li>
+    </ol>
+    <footer>
+      Data: <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a> lidar elevation,
+      <a href="https://www.ncei.noaa.gov/products/great-lakes-bathymetry" target="_blank" rel="noopener">NOAA</a> Great Lakes bathymetry,
+      © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (ODbL),
+      <a href="https://gis-fema.hub.arcgis.com/pages/usa-structures" target="_blank" rel="noopener">FEMA USA Structures</a>,
+      <a href="https://www.mrlc.gov/" target="_blank" rel="noopener">NLCD</a> tree canopy. Works for the United States.
+      Building heights are estimated from building type. Made by <a href="https://socratictech.org/">Socratic Tech</a>.
+    </footer>
+  </main>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js"></script>
+<script id="core">/* Town Builder core — turns real-world data into a Minecraft Java world (1.20.5 format).
+   Runs in a browser Web Worker or in Node. No dependencies: compression functions are injected.
+   Coordinates: block x = east (0..S-1), block z = south (0..S-1); 1 block = 1 m. */
+(function (root) {
+'use strict';
+
+// ---------------------------------------------------------------- UTM
+function utmZone(lon) { return Math.floor((lon + 180) / 6) + 1; }
+function ll2utm(lat, lon, zone) {
+  const a = 6378137.0, f = 1 / 298.257223563, k0 = 0.9996, e2 = f * (2 - f), ep2 = e2 / (1 - e2);
+  const lon0 = (-183 + 6 * zone) * Math.PI / 180, phi = lat * Math.PI / 180, lam = lon * Math.PI / 180;
+  const N = a / Math.sqrt(1 - e2 * Math.sin(phi) ** 2), T = Math.tan(phi) ** 2, C = ep2 * Math.cos(phi) ** 2, A = Math.cos(phi) * (lam - lon0);
+  const M = a * ((1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 ** 3 / 256) * phi - (3 * e2 / 8 + 3 * e2 * e2 / 32 + 45 * e2 ** 3 / 1024) * Math.sin(2 * phi)
+    + (15 * e2 * e2 / 256 + 45 * e2 ** 3 / 1024) * Math.sin(4 * phi) - (35 * e2 ** 3 / 3072) * Math.sin(6 * phi));
+  const x = k0 * N * (A + (1 - T + C) * A ** 3 / 6 + (5 - 18 * T + T * T + 72 * C - 58 * ep2) * A ** 5 / 120) + 500000;
+  const y = k0 * (M + N * Math.tan(phi) * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * A ** 4 / 24 + (61 - 58 * T + T * T + 600 * C - 330 * ep2) * A ** 6 / 720));
+  return [x, y];
+}
+function utm2ll(x, y, zone) {
+  const a = 6378137.0, f = 1 / 298.257223563, k0 = 0.9996, e2 = f * (2 - f), ep2 = e2 / (1 - e2);
+  const e1 = (1 - Math.sqrt(1 - e2)) / (1 + Math.sqrt(1 - e2));
+  const M = y / k0, mu = M / (a * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 ** 3 / 256));
+  const p1 = mu + (3 * e1 / 2 - 27 * e1 ** 3 / 32) * Math.sin(2 * mu) + (21 * e1 * e1 / 16 - 55 * e1 ** 4 / 32) * Math.sin(4 * mu) + (151 * e1 ** 3 / 96) * Math.sin(6 * mu);
+  const N1 = a / Math.sqrt(1 - e2 * Math.sin(p1) ** 2), T1 = Math.tan(p1) ** 2, C1 = ep2 * Math.cos(p1) ** 2;
+  const R1 = a * (1 - e2) / Math.pow(1 - e2 * Math.sin(p1) ** 2, 1.5), D = (x - 500000) / (N1 * k0);
+  const lat = p1 - (N1 * Math.tan(p1) / R1) * (D * D / 2 - (5 + 3 * T1 + 10 * C1 - 4 * C1 * C1 - 9 * ep2) * D ** 4 / 24 + (61 + 90 * T1 + 298 * C1 + 45 * T1 * T1 - 252 * ep2 - 3 * C1 * C1) * D ** 6 / 720);
+  const lon = (D - (1 + 2 * T1 + C1) * D ** 3 / 6 + (5 - 2 * C1 + 28 * T1 - 3 * C1 * C1 + 8 * ep2 + 24 * T1 * T1) * D ** 5 / 120) / Math.cos(p1);
+  return [lat * 180 / Math.PI, (-183 + 6 * zone) + lon * 180 / Math.PI];
+}
+// Area definition: center lat/lon + size in meters (multiple of 16) -> UTM box
+function makeArea(lat, lon, size) {
+  size = Math.max(256, Math.round(size / 16) * 16);
+  const zone = utmZone(lon); const [e, n] = ll2utm(lat, lon, zone);
+  const E0 = Math.round(e - size / 2), N1 = Math.round(n + size / 2);
+  const corners = [[E0, N1], [E0 + size, N1], [E0 + size, N1 - size], [E0, N1 - size]].map(([x, y]) => utm2ll(x, y, zone));
+  const lats = corners.map(c => c[0]), lons = corners.map(c => c[1]);
+  return { lat, lon, size, zone, E0, N1, epsg: 32600 + zone,
+    bboxLL: [Math.min(...lats), Math.min(...lons), Math.max(...lats), Math.max(...lons)] }; // s,w,n,e
+}
+function toBlock(area, lat, lon) { const [e, n] = ll2utm(lat, lon, area.zone); return [e - area.E0, area.N1 - n]; }
+function toLatLon(area, x, z) { return utm2ll(area.E0 + x, area.N1 - z, area.zone); }
+
+// ---------------------------------------------------------------- Great Lakes
+const GREAT_LAKES = [ // name, surface ref (m, recent mean), low water datum (IGLD85), rough bbox s,w,n,e
+  { name: 'Lake Superior', ref: 183.4, lwd: 183.2, box: [46.4, -92.3, 49.1, -84.3] },
+  { name: 'Lake Michigan', ref: 176.6, lwd: 176.0, box: [41.6, -88.1, 46.2, -84.7] },
+  { name: 'Lake Huron', ref: 176.6, lwd: 176.0, box: [43.0, -84.8, 46.4, -79.6] },
+  { name: 'Lake St. Clair', ref: 175.3, lwd: 174.4, box: [42.3, -83.0, 42.7, -82.4] },
+  { name: 'Lake Erie', ref: 174.4, lwd: 173.5, box: [41.3, -83.6, 43.0, -78.8] },
+  { name: 'Lake Ontario', ref: 75.0, lwd: 74.2, box: [43.1, -80.0, 44.3, -76.0] },
+];
+function nearGreatLake(lat, lon) {
+  return GREAT_LAKES.filter(g => lat >= g.box[0] - 0.1 && lat <= g.box[2] + 0.1 && lon >= g.box[1] - 0.1 && lon <= g.box[3] + 0.1);
+}
+
+// ---------------------------------------------------------------- raster helpers
+function fillPolygon(mask, W, H, pts, val) { // pts: [[x,z],...] in raster coords; even-odd scanline
+  if (pts.length < 3) return;
+  let zmin = Infinity, zmax = -Infinity;
+  for (const p of pts) { if (p[1] < zmin) zmin = p[1]; if (p[1] > zmax) zmax = p[1]; }
+  const z0 = Math.max(0, Math.floor(zmin)), z1 = Math.min(H - 1, Math.ceil(zmax));
+  const xs = [];
+  for (let z = z0; z <= z1; z++) {
+    const zc = z + 0.5; xs.length = 0;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [xi, zi] = pts[i], [xj, zj] = pts[j];
+      if ((zi > zc) !== (zj > zc)) xs.push(xi + (zc - zi) * (xj - xi) / (zj - zi));
+    }
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const xa = Math.max(0, Math.ceil(xs[k] - 0.5)), xb = Math.min(W - 1, Math.floor(xs[k + 1] - 0.5));
+      for (let x = xa; x <= xb; x++) mask[z * W + x] = val;
+    }
+  }
+}
+function drawLine(mask, W, H, pts, width, val, onlyIf) { // thick polyline via disc stamping
+  const r = Math.max(0.5, width / 2), r2 = r * r, ri = Math.ceil(r);
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [ax, az] = pts[i], [bx, bz] = pts[i + 1];
+    const len = Math.hypot(bx - ax, bz - az), steps = Math.max(1, Math.ceil(len / 0.7));
+    if ((ax < -ri && bx < -ri) || (ax > W + ri && bx > W + ri) || (az < -ri && bz < -ri) || (az > H + ri && bz > H + ri)) continue;
+    for (let s = 0; s <= steps; s++) {
+      const cx = ax + (bx - ax) * s / steps, cz = az + (bz - az) * s / steps;
+      const x0 = Math.floor(cx - r), x1 = Math.ceil(cx + r), z0 = Math.floor(cz - r), z1 = Math.ceil(cz + r);
+      for (let z = Math.max(0, z0); z <= Math.min(H - 1, z1); z++) for (let x = Math.max(0, x0); x <= Math.min(W - 1, x1); x++) {
+        const dx = x + 0.5 - cx, dz = z + 0.5 - cz;
+        if (dx * dx + dz * dz <= r2 && (!onlyIf || onlyIf(z * W + x))) mask[z * W + x] = val;
+      }
+    }
+  }
+}
+function distanceTransform(mask, W, H, inside) { // chamfer 3-4 distance (in cells) to nearest cell where mask!=inside
+  const INF = 1e9, d = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) d[i] = ((mask[i] ? 1 : 0) === (inside ? 1 : 0)) ? INF : 0;
+  for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
+    const i = z * W + x; let v = d[i]; if (!v) continue;
+    if (x > 0) v = Math.min(v, d[i - 1] + 1);
+    if (z > 0) { v = Math.min(v, d[i - W] + 1); if (x > 0) v = Math.min(v, d[i - W - 1] + 1.414); if (x < W - 1) v = Math.min(v, d[i - W + 1] + 1.414); }
+    d[i] = v;
+  }
+  for (let z = H - 1; z >= 0; z--) for (let x = W - 1; x >= 0; x--) {
+    const i = z * W + x; let v = d[i]; if (!v) continue;
+    if (x < W - 1) v = Math.min(v, d[i + 1] + 1);
+    if (z < H - 1) { v = Math.min(v, d[i + W] + 1); if (x < W - 1) v = Math.min(v, d[i + W + 1] + 1.414); if (x > 0) v = Math.min(v, d[i + W - 1] + 1.414); }
+    d[i] = v;
+  }
+  return d;
+}
+function boxBlur(a, W, H, r) {
+  const t = new Float32Array(W * H), o = new Float32Array(W * H);
+  for (let z = 0; z < H; z++) { let s = 0, n = 0; const row = z * W;
+    for (let x = -r; x < W + r; x++) { if (x + r < W && x + r >= 0) { s += a[row + x + r]; n++; } if (x - r - 1 >= 0) { s -= a[row + x - r - 1]; n--; } if (x >= 0 && x < W) t[row + x] = s / n; } }
+  for (let x = 0; x < W; x++) { let s = 0, n = 0;
+    for (let z = -r; z < H + r; z++) { if (z + r < H && z + r >= 0) { s += t[(z + r) * W + x]; n++; } if (z - r - 1 >= 0) { s -= t[(z - r - 1) * W + x]; n--; } if (z >= 0 && z < H) o[z * W + x] = s / n; } }
+  return o;
+}
+function rng(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
+
+// ---------------------------------------------------------------- block states
+const STATES = []; const STATE_IDX = new Map();
+function st(name, props) {
+  const key = name + (props ? JSON.stringify(props) : '');
+  let i = STATE_IDX.get(key);
+  if (i === undefined) { i = STATES.length; STATES.push({ name: 'minecraft:' + name, props: props || null }); STATE_IDX.set(key, i); }
+  return i;
+}
+const B = {};
+['air', 'bedrock', 'stone', 'dirt', 'sand', 'gravel', 'water', 'gray_concrete', 'yellow_concrete', 'smooth_stone', 'polished_andesite', 'dirt_path',
+  'stone_bricks', 'spruce_planks', 'glass', 'oak_planks', 'birch_planks', 'white_terracotta', 'light_gray_terracotta', 'smooth_sandstone', 'bricks',
+  'terracotta', 'brown_terracotta', 'quartz_block', 'light_gray_concrete', 'white_concrete', 'red_terracotta', 'deepslate_tiles', 'dark_oak_planks',
+  'gray_terracotta', 'black_concrete', 'red_concrete', 'cyan_terracotta', 'light_blue_terracotta', 'sandstone', 'clay', 'coarse_dirt'].forEach(n => B[n] = st(n));
+B.grass_block = st('grass_block', { snowy: 'false' });
+B.water = st('water', { level: '0' });
+B.spruce_slab = st('spruce_slab', { type: 'bottom', waterlogged: 'false' });
+B.wall = st('stone_brick_wall', { east: 'none', north: 'none', south: 'none', up: 'true', waterlogged: 'false', west: 'none' });
+for (const w of ['oak', 'birch', 'spruce']) { B[w + '_log'] = st(w + '_log', { axis: 'y' }); B[w + '_leaves'] = st(w + '_leaves', { distance: '1', persistent: 'true', waterlogged: 'false' }); }
+const FACES = ['north', 'south', 'west', 'east'];
+function door(face, half) { return st('oak_door', { facing: FACES[face], half, hinge: 'left', open: 'false', powered: 'false' }); }
+function sign(rot) { return st('oak_sign', { rotation: String(rot), waterlogged: 'false' }); }
+const IS_AIRLIKE = s => s === B.air;
+// modes: 0 force, 1 only into air, 2 only into air/water, 3 only replace air (alias)
+
+// ---------------------------------------------------------------- op store (per chunk)
+class Ops {
+  constructor(nc) { this.nc = nc; this.lists = new Array(nc * nc); this.ents = new Map(); }
+  add(x, y, z, state, mode) {
+    if (x < 0 || z < 0 || y < -64 || y > 319) return;
+    const cx = x >> 4, cz = z >> 4; if (cx >= this.nc || cz >= this.nc) return;
+    const ci = cz * this.nc + cx; let L = this.lists[ci];
+    if (!L) L = this.lists[ci] = { a: new Int32Array(64), n: 0 };
+    if (L.n + 2 > L.a.length) { const b = new Int32Array(L.a.length * 2); b.set(L.a); L.a = b; }
+    L.a[L.n++] = ((y + 64) << 8) | ((z & 15) << 4) | (x & 15); L.a[L.n++] = (state << 2) | (mode || 0);
+  }
+  entity(x, y, z, data) { const ci = (z >> 4) * this.nc + (x >> 4); if (!this.ents.has(ci)) this.ents.set(ci, []); this.ents.get(ci).push({ x, y, z, data }); }
+}
+
+// ---------------------------------------------------------------- NBT (big-endian) writer
+class Buf {
+  constructor(n) { this.b = new Uint8Array(n || 65536); this.v = new DataView(this.b.buffer); this.p = 0; }
+  need(n) { if (this.p + n > this.b.length) { let m = this.b.length * 2; while (m < this.p + n) m *= 2; const nb = new Uint8Array(m); nb.set(this.b); this.b = nb; this.v = new DataView(nb.buffer); } }
+  u8(x) { this.need(1); this.b[this.p++] = x; } i16(x) { this.need(2); this.v.setInt16(this.p, x); this.p += 2; }
+  i32(x) { this.need(4); this.v.setInt32(this.p, x); this.p += 4; } u32(x) { this.need(4); this.v.setUint32(this.p, x); this.p += 4; }
+  f64(x) { this.need(8); this.v.setFloat64(this.p, x); this.p += 8; } f32(x) { this.need(4); this.v.setFloat32(this.p, x); this.p += 4; }
+  str(s) { const e = new TextEncoder().encode(s); this.i16(e.length); this.need(e.length); this.b.set(e, this.p); this.p += e.length; }
+  out() { return this.b.subarray(0, this.p); }
+}
+// tagged values: {t:'byte'|'short'|'int'|'long'|'float'|'double'|'string'|'list'|'compound'|'longs'|'ints', v}
+const T = { byte: 1, short: 2, int: 3, long: 4, float: 5, double: 6, string: 8, list: 9, compound: 10, ints: 11, longs: 12 };
+const nb = {
+  byte: v => ({ t: 'byte', v }), short: v => ({ t: 'short', v }), int: v => ({ t: 'int', v }), long: v => ({ t: 'long', v }),
+  float: v => ({ t: 'float', v }), double: v => ({ t: 'double', v }), str: v => ({ t: 'string', v }),
+  list: (et, v) => ({ t: 'list', et, v }), comp: v => ({ t: 'compound', v }), longs: v => ({ t: 'longs', v }), ints: v => ({ t: 'ints', v }),
+};
+function writeTag(buf, tag) {
+  switch (tag.t) {
+    case 'byte': buf.u8(tag.v & 255); break;
+    case 'short': buf.i16(tag.v); break;
+    case 'int': buf.i32(tag.v); break;
+    case 'long': { const v = BigInt(tag.v); buf.u32(Number((v >> 32n) & 0xffffffffn)); buf.u32(Number(v & 0xffffffffn)); break; }
+    case 'float': buf.f32(tag.v); break;
+    case 'double': buf.f64(tag.v); break;
+    case 'string': buf.str(tag.v); break;
+    case 'list': buf.u8(tag.v.length ? T[tag.et] : 0); buf.i32(tag.v.length); for (const e of tag.v) writeTag(buf, e); break;
+    case 'compound': for (const k in tag.v) { const c = tag.v[k]; buf.u8(T[c.t]); buf.str(k); writeTag(buf, c); } buf.u8(0); break;
+    case 'ints': buf.i32(tag.v.length); for (const x of tag.v) buf.i32(x); break;
+    case 'longs': { const a = tag.v; buf.i32(a.length / 2); buf.need(a.length * 4); for (let i = 0; i < a.length; i++) { buf.v.setUint32(buf.p, a[i]); buf.p += 4; } break; } // a = Uint32Array [hi,lo,...]
+  }
+}
+function nbtRoot(name, comp) { const b = new Buf(); b.u8(10); b.str(name); writeTag(b, comp); return b.out(); }
+
+// pack palette indices (4096) into longs per 1.16+ rules; returns Uint32Array [hi,lo,...]
+function packIndices(idx, n) {
+  const bits = Math.max(4, Math.ceil(Math.log2(Math.max(n, 2)))), per = Math.floor(64 / bits), nl = Math.ceil(4096 / per);
+  const out = new Uint32Array(nl * 2);
+  for (let i = 0; i < 4096; i++) {
+    const L = (i / per) | 0, off = (i % per) * bits, v = idx[i];
+    if (off + bits <= 32) out[L * 2 + 1] |= v << off;
+    else if (off >= 32) out[L * 2] |= v << (off - 32);
+    else { out[L * 2 + 1] |= (v << off) >>> 0; out[L * 2] |= v >>> (32 - off); }
+  }
+  for (let i = 0; i < out.length; i++) out[i] >>>= 0;
+  return out;
+}
+
+// ---------------------------------------------------------------- main
+function generateWorld(input, opts, log) {
+  log = log || (() => {});
+  const area = input.area, S = area.size, NC = S >> 4;
+  const feat = Object.assign({ roads: true, buildings: true, trees: true, signs: true }, opts.features || {});
+  let denseGrid = null;
+  const rand = rng(opts.seed || 12345);
+  const elev = input.elev; // Float32Array S*S, NaN = nodata
+  // ---------- fill nodata with nearest-ish (iterative mean of neighbors, coarse fallback)
+  let nan = 0; for (let i = 0; i < elev.length; i++) if (!(elev[i] > -1000)) nan++;
+  if (nan) {
+    log(`Filling ${nan} missing elevation cells`);
+    let valid = Infinity; for (let i = 0; i < elev.length; i++) if (elev[i] > -1000 && elev[i] < valid) valid = elev[i];
+    if (!isFinite(valid)) throw new Error('No elevation data for this area.');
+    for (let pass = 0; pass < 40 && nan; pass++) {
+      nan = 0;
+      for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
+        const i = z * S + x; if (elev[i] > -1000) continue;
+        let s = 0, n = 0;
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, zz = z + dz; if (xx >= 0 && zz >= 0 && xx < S && zz < S && elev[zz * S + xx] > -1000) { s += elev[zz * S + xx]; n++; } }
+        if (n) elev[i] = s / n; else nan++;
+      }
+    }
+    if (nan) for (let i = 0; i < elev.length; i++) if (!(elev[i] > -1000)) elev[i] = valid;
+  }
+  // ---------- 2 m analysis grid
+  const G = S >> 1, e2 = new Float32Array(G * G);
+  for (let z = 0; z < G; z++) for (let x = 0; x < G; x++) { const i = 2 * z * S + 2 * x; e2[z * G + x] = (elev[i] + elev[i + 1] + elev[i + S] + elev[i + S + 1]) / 4; }
+  const flat = new Uint8Array(G * G);
+  for (let z = 1; z < G - 1; z++) for (let x = 1; x < G - 1; x++) {
+    let mn = Infinity, mx = -Infinity;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const v = e2[(z + dz) * G + x + dx]; if (v < mn) mn = v; if (v > mx) mx = v; }
+    if (mx - mn < 0.035) flat[z * G + x] = 1;
+  }
+  for (let i = 0; i < G; i++) { flat[i] = flat[i + G]; flat[(G - 1) * G + i] = flat[(G - 2) * G + i]; flat[i * G] = flat[i * G + 1]; flat[i * G + G - 1] = flat[i * G + G - 2]; }
+  // components (4-connectivity, plus tolerance to join flats at similar elevation)
+  const comp = new Int32Array(G * G).fill(-1); const comps = []; const stack = new Int32Array(G * G);
+  for (let s0 = 0; s0 < G * G; s0++) {
+    if (!flat[s0] || comp[s0] >= 0) continue;
+    const id = comps.length; let sp = 0, n = 0, sum = 0, edge = false; stack[sp++] = s0; comp[s0] = id; const e0 = e2[s0];
+    while (sp) {
+      const i = stack[--sp]; n++; sum += e2[i]; const x = i % G, z = (i / G) | 0;
+      if (x === 0 || z === 0 || x === G - 1 || z === G - 1) edge = true;
+      const nbs = [x > 0 ? i - 1 : -1, x < G - 1 ? i + 1 : -1, z > 0 ? i - G : -1, z < G - 1 ? i + G : -1];
+      for (const j of nbs) if (j >= 0 && flat[j] && comp[j] < 0 && Math.abs(e2[j] - e0) < 0.4) { comp[j] = id; stack[sp++] = j; }
+    }
+    comps.push({ id, area: n * 4, mean: sum / n, edge, water: false, kind: null });
+  }
+  // ---------- OSM water hints (2 m grid)
+  const osm = input.osm || [];
+  const P2 = (lat, lon) => { const [x, z] = toBlock(area, lat, lon); return [x / 2, z / 2]; };
+  const wHint = new Uint8Array(G * G), rivHint = new Uint8Array(G * G);
+  const streams = [];
+  const geomOf = el => el.geometry ? el.geometry.map(g => [g.lat, g.lon]) : null;
+  for (const el of osm) {
+    const t = el.tags || {}; const isW = t.natural === 'water' || t.water || t.landuse === 'reservoir' || t.landuse === 'basin' || t.waterway === 'riverbank' || t.waterway === 'dock' || t.natural === 'bay';
+    const outer = polysOf(el); if (!outer.length) continue;
+    if (isW) for (const ring of outer) fillPolygon(wHint, G, G, ring.map(([a, b]) => P2(a, b)), 1);
+    if (el.type === 'way' && (t.waterway === 'river' || t.waterway === 'canal') ) { const g = geomOf(el); drawLine(rivHint, G, G, g.map(([a, b]) => P2(a, b)), 12, 1); drawLine(wHint, G, G, g.map(([a, b]) => P2(a, b)), 12, 1); }
+    if (el.type === 'way' && (t.waterway === 'stream' || t.waterway === 'ditch' || t.waterway === 'drain') && t.tunnel !== 'culvert' && !t.tunnel) streams.push(geomOf(el));
+  }
+  function polysOf(el) {
+    if (el.type === 'way' && el.geometry && el.geometry.length > 2) return [el.geometry.map(g => [g.lat, g.lon])];
+    if (el.type === 'relation' && el.members) {
+      // stitch outer members into rings
+      const segs = el.members.filter(m => m.type === 'way' && m.role !== 'inner' && m.geometry).map(m => m.geometry.map(g => [g.lat, g.lon]));
+      const rings = []; const used = new Array(segs.length).fill(false);
+      for (let i = 0; i < segs.length; i++) {
+        if (used[i]) continue; used[i] = true; let ring = segs[i].slice();
+        let grew = true;
+        while (grew && (ring[0][0] !== ring[ring.length - 1][0] || ring[0][1] !== ring[ring.length - 1][1])) {
+          grew = false; const end = ring[ring.length - 1];
+          for (let j = 0; j < segs.length; j++) { if (used[j]) continue; const s = segs[j];
+            if (s[0][0] === end[0] && s[0][1] === end[1]) { ring = ring.concat(s.slice(1)); used[j] = true; grew = true; break; }
+            if (s[s.length - 1][0] === end[0] && s[s.length - 1][1] === end[1]) { ring = ring.concat(s.slice(0, -1).reverse()); used[j] = true; grew = true; break; } }
+        }
+        rings.push(ring);
+      }
+      return rings;
+    }
+    return [];
+  }
+  // dilate hints ~20 m
+  const hintD = distanceTransform(wHint, G, G, false); // distance from hint (cells) for non-hint cells
+  // ---------- classify components
+  const cLL = [area.lat, area.lon]; const lakes = nearGreatLake(cLL[0], cLL[1]);
+  let great = null;
+  const ov = new Float64Array(comps.length), ovR = new Float64Array(comps.length);
+  for (let i = 0; i < G * G; i++) { const c = comp[i]; if (c >= 0) { if (hintD[i] <= 10) ov[c]++; if (rivHint[i]) ovR[c]++; } }
+  for (const c of comps) {
+    if (c.area < 300) continue;
+    const frac = ov[c.id] * 4 / c.area;
+    for (const L of lakes) if (c.area > 200000 && Math.abs(c.mean - L.ref) < 1.6) { c.water = true; c.kind = 'great'; great = great || L; }
+    if (!c.water && frac > 0.3) { c.water = true; c.kind = ovR[c.id] * 4 / c.area > 0.3 ? 'river' : 'lake'; }
+    if (!c.water && c.edge && c.area > 200000 && lakes.length && Math.abs(c.mean - lakes[0].ref) < 2.5) { c.water = true; c.kind = 'great'; great = great || lakes[0]; }
+  }
+  // merge great-lake components' surface
+  const water2 = new Uint8Array(G * G); // 0 land, 1 great, 2 river, 3 lake/pond
+  const surf2 = new Float32Array(G * G);
+  let greatSurf = null;
+  if (great) { let s = 0, n = 0; for (const c of comps) if (c.kind === 'great') { s += c.mean * c.area; n += c.area; } greatSurf = s / n; }
+  for (let i = 0; i < G * G; i++) { const c = comp[i]; if (c >= 0 && comps[c].water) { const k = comps[c].kind; water2[i] = k === 'great' ? 1 : k === 'river' ? 2 : 3; surf2[i] = k === 'great' ? greatSurf : comps[c].mean; } }
+  // close 1-cell gaps inside great lake (seams)
+  if (great) for (let z = 1; z < G - 1; z++) for (let x = 1; x < G - 1; x++) { const i = z * G + x; if (!water2[i] && water2[i - 1] === 1 && water2[i + 1] === 1 && e2[i] < greatSurf + 0.3) { water2[i] = 1; surf2[i] = greatSurf; } }
+  log(`Water: ${comps.filter(c => c.water).length} water bodies${great ? ' incl. ' + great.name : ''}`);
+  // ---------- vertical mapping
+  let ref = greatSurf;
+  if (ref == null) { let m = Infinity; for (const c of comps) if (c.water && c.mean < m) m = c.mean; ref = isFinite(m) ? m : null; }
+  if (ref == null) { const s = Array.from(e2.filter((_, i) => i % 7 === 0)).sort((a, b) => a - b); ref = s[Math.floor(s.length * 0.02)] - 1; }
+  let emax = -Infinity; for (let i = 0; i < e2.length; i++) if (e2[i] > emax) emax = e2[i];
+  let vs = opts.vscale || 1;
+  if ((emax - ref) * vs > 230) vs = 230 / (emax - ref);
+  const SEA = 62;
+  const toY = e => SEA + (e - ref) * vs;
+  // ---------- depth (2 m grid)
+  const isW = new Uint8Array(G * G); for (let i = 0; i < G * G; i++) isW[i] = water2[i] ? 1 : 0;
+  const dShore = distanceTransform(isW, G, G, true); // cells to nearest land, for water cells
+  const depth2 = new Float32Array(G * G);
+  const bat = input.bathy; // {grid, w, h, cell, x0, z0} depth (m, negative below LWD) in block coords
+  function bathyAt(x, z) { // block coords
+    if (!bat) return null; const gx = (x - bat.x0) / bat.cell, gz = (z - bat.z0) / bat.cell;
+    const i0 = Math.floor(gx), j0 = Math.floor(gz); if (i0 < 0 || j0 < 0 || i0 >= bat.w - 1 || j0 >= bat.h - 1) return null;
+    const fx = gx - i0, fz = gz - j0, g = bat.grid, w = bat.w;
+    const v = g[j0 * w + i0] * (1 - fx) * (1 - fz) + g[j0 * w + i0 + 1] * fx * (1 - fz) + g[(j0 + 1) * w + i0] * (1 - fx) * fz + g[(j0 + 1) * w + i0 + 1] * fx * fz;
+    return isFinite(v) && v > -2000 ? v : null;
+  }
+  for (let i = 0; i < G * G; i++) {
+    const k = water2[i]; if (!k) continue;
+    const dist = dShore[i] * 2; // meters
+    if (k === 1) {
+      const prof = 0.3 + 4.5 * (1 - Math.exp(-dist / 350));
+      const bz = bathyAt((i % G) * 2 + 1, ((i / G) | 0) * 2 + 1);
+      let d = prof;
+      if (bz != null && great) { const bd = Math.max(0, greatSurf - (great.lwd + bz)); const w = Math.min(1, Math.max(0, (dist - 100) / 600)); d = w * Math.max(bd, prof) + (1 - w) * prof; }
+      else d = Math.min(12, 0.3 + dist * 0.012);
+      depth2[i] = d;
+    } else if (k === 2) depth2[i] = Math.min(3.5, 0.5 + dist * 0.35);
+    else depth2[i] = Math.min(6, 0.5 + dist * 0.25);
+  }
+  const depthS = boxBlur(depth2, G, G, 2);
+  // ---------- 1 m columns: top Y, water level, material
+  const top = new Int16Array(S * S), wl = new Int16Array(S * S).fill(-999), mat = new Uint16Array(S * S);
+  const landDistGreat = great ? distanceTransform(water2.map(v => v === 1 ? 1 : 0), G, G, false) : null; // cells from great lake (land)
+  const beachHint = new Uint8Array(G * G);
+  for (const el of osm) { const t = el.tags || {}; if (t.natural === 'beach' || t.natural === 'sand' || t.leisure === 'beach_resort') for (const ring of polysOf(el)) fillPolygon(beachHint, G, G, ring.map(([a, b]) => P2(a, b)), 1); }
+  for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
+    const i = z * S + x, j = (z >> 1) * G + (x >> 1); const k = water2[j];
+    if (k) {
+      const sy = toY(surf2[j]); const W = Math.round(sy);
+      const by = Math.min(W - 1, Math.round(sy - depthS[j] * vs));
+      top[i] = by; wl[i] = W; mat[i] = k === 1 ? B.sand : k === 2 ? B.gravel : B.sand;
+    } else {
+      const y = Math.round(toY(elev[i])); top[i] = y;
+      let m = B.grass_block;
+      if (beachHint[j]) m = B.sand;
+      else if (landDistGreat && landDistGreat[j] * 2 <= 60 && y <= SEA + 4) m = B.sand;
+      mat[i] = m;
+    }
+  }
+  // streams (not hydro-flattened): 2-wide water at ground level
+  if (streams.length) {
+    const tmp = new Uint8Array(S * S);
+    for (const g of streams) { if (g) drawLine(tmp, S, S, g.map(([a, b]) => toBlock(area, a, b)), 2.2, 1); }
+    for (let i = 0; i < S * S; i++) if (tmp[i] && wl[i] === -999) { wl[i] = top[i]; top[i] = top[i] - 1; mat[i] = B.gravel; }
+  }
+  // ---------- features
+  const ops = new Ops(NC);
+  const roadMask = new Uint8Array(S * S); // 1 road, 2 parking, 3 path
+  const bldMask = new Uint8Array(S * S);
+  const PB = (lat, lon) => toBlock(area, lat, lon);
+  const ways = osm.filter(e => e.type === 'way' && e.geometry);
+  if (feat.roads) {
+    const RW = { motorway: 9, trunk: 9, primary: 9, secondary: 8, tertiary: 7, residential: 6, unclassified: 6, living_street: 5, service: 4, motorway_link: 6, trunk_link: 6, primary_link: 6, secondary_link: 6, tertiary_link: 5, track: 3, footway: 2, cycleway: 2, path: 2, pedestrian: 4, steps: 2, bridleway: 2 };
+    const SURF = { track: B.dirt_path, path: B.dirt_path, bridleway: B.dirt_path, footway: B.smooth_stone, cycleway: B.smooth_stone, pedestrian: B.smooth_stone, steps: B.smooth_stone };
+    const CENTER = { primary: 1, secondary: 1, tertiary: 1, trunk: 1 };
+    const rsurf = new Uint16Array(S * S), ctr = new Uint8Array(S * S);
+    for (const w of ways) if (w.tags.amenity === 'parking' && w.geometry.length > 3 && !w.tags.parking?.includes('underground') && w.tags.parking !== 'multi-storey') {
+      const tmp = w.geometry.map(g => PB(g.lat, g.lon)); fillPolygon(rsurf, S, S, tmp, B.polished_andesite); fillPolygon(roadMask, S, S, tmp, 2);
+    }
+    const roads = ways.filter(w => RW[w.tags.highway] && !w.tags.tunnel && w.tags.highway !== 'raceway' && w.tags.indoor !== 'yes' && !(w.tags.layer && +w.tags.layer < 0));
+    roads.sort((a, b) => RW[a.tags.highway] - RW[b.tags.highway]);
+    const bridges = [];
+    for (const w of roads) {
+      const pts = w.geometry.map(g => PB(g.lat, g.lon)); const hw = w.tags.highway;
+      if (w.tags.bridge && w.tags.bridge !== 'no') { bridges.push({ pts, hw, w: RW[hw] }); continue; }
+      drawLine(rsurf, S, S, pts, RW[hw], SURF[hw] || B.gray_concrete);
+      drawLine(roadMask, S, S, pts, RW[hw], SURF[hw] ? 3 : 1);
+      if (CENTER[hw] && w.tags.oneway !== 'yes') drawLine(ctr, S, S, pts, 1, 1);
+    }
+    for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
+      const i = z * S + x; let s = rsurf[i]; if (!s || wl[i] !== -999) continue;
+      if (ctr[i] && s === B.gray_concrete && (((x + z) / 3) | 0) % 2 === 0) s = B.yellow_concrete;
+      ops.add(x, top[i], z, s, 0);
+      for (let k = 1; k <= 3; k++) ops.add(x, top[i] + k, z, B.air, 0);
+    }
+    const btmp = bridges.length ? new Uint8Array(S * S) : null;
+    for (const br of bridges) {
+      let bx0 = S, bz0 = S, bx1 = 0, bz1 = 0;
+      for (const [x, z] of br.pts) { bx0 = Math.min(bx0, Math.floor(x - br.w)); bz0 = Math.min(bz0, Math.floor(z - br.w)); bx1 = Math.max(bx1, Math.ceil(x + br.w)); bz1 = Math.max(bz1, Math.ceil(z + br.w)); }
+      bx0 = Math.max(0, bx0); bz0 = Math.max(0, bz0); bx1 = Math.min(S - 1, bx1); bz1 = Math.min(S - 1, bz1);
+      if (bx0 > bx1 || bz0 > bz1) continue;
+      for (let z = bz0; z <= bz1; z++) btmp.fill(0, z * S + bx0, z * S + bx1 + 1);
+      const tmp = btmp; drawLine(tmp, S, S, br.pts, br.w, 1);
+      const ends = [br.pts[0], br.pts[br.pts.length - 1]].map(([x, z]) => { const xi = Math.min(S - 1, Math.max(0, Math.round(x))), zi = Math.min(S - 1, Math.max(0, Math.round(z))); return top[zi * S + xi]; });
+      const deck = Math.max(...ends, SEA + 1);
+      for (let z = bz0; z <= bz1; z++) for (let x = bx0; x <= bx1; x++) {
+        const i = z * S + x; if (!tmp[i]) continue;
+        const y = Math.max(top[i], deck); ops.add(x, y, z, SURF[br.hw] || B.gray_concrete, 0); roadMask[i] = 1;
+        for (let k = 1; k <= 3; k++) ops.add(x, y + k, z, B.air, 0);
+        const edge = (x > 0 && !tmp[i - 1]) || (x < S - 1 && !tmp[i + 1]) || (z > 0 && !tmp[i - S]) || (z < S - 1 && !tmp[i + S]);
+        if (edge && top[i] < deck) { ops.add(x, deck + 1, z, B.wall, 0); if ((x + z) % 12 === 0) for (let y2 = top[i] + 1; y2 < deck; y2++) ops.add(x, y2, z, B.stone_bricks, 2); }
+      }
+    }
+    // docks / piers over water
+    const dock = new Uint8Array(S * S);
+    for (const w of ways) if (w.tags.man_made === 'pier' || w.tags.man_made === 'boardwalk' || w.tags.leisure === 'slipway') {
+      const pts = w.geometry.map(g => PB(g.lat, g.lon)); const closed = w.geometry.length > 3 && w.geometry[0].lat === w.geometry[w.geometry.length - 1].lat && w.geometry[0].lon === w.geometry[w.geometry.length - 1].lon;
+      if (closed) fillPolygon(dock, S, S, pts, 1); else drawLine(dock, S, S, pts, +w.tags.width || 2, 1);
+    }
+    for (let i = 0; i < S * S; i++) if (dock[i] && wl[i] !== -999) ops.add(i % S, wl[i] + 1, (i / S) | 0, B.spruce_slab, 0);
+    log(`Roads: ${roads.length} ways, ${bridges.length} bridges`);
+  }
+  // ---------- buildings
+  let nB = 0;
+  const lighthouses = [];
+  if (feat.buildings) {
+    const blds = [];
+    for (const f of (input.fema || [])) { if (!f.r || !f.r.length) continue; const ring = f.r.reduce((a, b) => b.length > a.length ? b : a); blds.push({ pts: ring.map(([lo, la]) => PB(la, lo)), cls: f.a.OCC_CLS || 'Unclassified', occ: (f.a.PRIM_OCC || '').toLowerCase(), out: f.a.OUTBLDG, src: 'fema' }); }
+    const osmB = [];
+    for (const el of osm) { const t = el.tags || {}; if (!t.building || t.building === 'no' || t['building:part']) continue; for (const ring of polysOf(el)) osmB.push({ pts: ring.map(([a, b]) => PB(a, b)), tags: t }); }
+    // match OSM to FEMA by centroid-in-polygon
+    const cent = blds.map(b => centroid(b.pts));
+    const grid = new Map(); cent.forEach((c, i) => { const k = ((c[0] / 50) | 0) + ',' + ((c[1] / 50) | 0); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i); });
+    for (const ob of osmB) {
+      const c = centroid(ob.pts); let hit = false;
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (const i of (grid.get((((c[0] / 50) | 0) + dx) + ',' + (((c[1] / 50) | 0) + dz)) || [])) if (pip(cent[i], ob.pts)) { blds[i].osm = ob.tags; hit = true; }
+      if (ob.tags.man_made === 'lighthouse') { lighthouses.push({ pts: ob.pts, tags: ob.tags }); continue; }
+      if (!hit) { const bt = ob.tags.building; blds.push({ pts: ob.pts, cls: ['commercial', 'retail', 'office', 'hotel', 'supermarket'].includes(bt) ? 'Commercial' : ['industrial', 'warehouse'].includes(bt) ? 'Industrial' : ['school', 'church', 'public', 'civic', 'government'].includes(bt) ? 'Education' : ['barn', 'farm_auxiliary', 'shed', 'greenhouse'].includes(bt) ? 'Agriculture' : 'Residential', occ: bt, out: ['shed', 'garage', 'garages'].includes(bt), osm: ob.tags, src: 'osm' }); }
+    }
+    for (const el of osm) if (el.type === 'node' && el.tags && el.tags.man_made === 'lighthouse' && el.lat) { const [x, z] = PB(el.lat, el.lon); lighthouses.push({ pts: [[x - 2, z - 2], [x + 2, z - 2], [x + 2, z + 2], [x - 2, z + 2]], tags: el.tags }); }
+    const RES_WALL = [B.white_terracotta, B.light_gray_terracotta, B.smooth_sandstone, B.oak_planks, B.birch_planks, B.light_blue_terracotta, B.white_concrete, B.cyan_terracotta];
+    const RES_ROOF = [B.deepslate_tiles, B.dark_oak_planks, B.gray_terracotta, B.black_concrete, B.brown_terracotta];
+    const DT_WALL = [B.bricks, B.terracotta, B.stone_bricks, B.red_terracotta, B.brown_terracotta, B.smooth_sandstone];
+    for (const b of blds) {
+      const r = buildOne(b); if (r) nB++;
+    }
+    for (const L of lighthouses) buildLighthouse(L);
+    log(`Buildings: ${nB}${lighthouses.length ? ' + ' + lighthouses.length + ' lighthouse(s)' : ''}`);
+    function buildOne(b) {
+      const pts = b.pts; if (pts.length < 3) return false;
+      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+      for (const [x, z] of pts) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+      x0 = Math.floor(x0) - 1; z0 = Math.floor(z0) - 1; const w = Math.ceil(x1) - x0 + 2, h = Math.ceil(z1) - z0 + 2;
+      if (w > 400 || h > 400 || x0 < 0 || z0 < 0 || x0 + w >= S || z0 + h >= S) return false;
+      const m = new Uint8Array(w * h); fillPolygon(m, w, h, pts.map(([x, z]) => [x - x0, z - z0]), 1);
+      let area = 0, gmax = -999, wet = 0; const cells = [];
+      for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) if (m[z * w + x]) { const gi = (z + z0) * S + x + x0; area++; cells.push(z * w + x); if (wl[gi] !== -999) wet++; else if (top[gi] > gmax) gmax = top[gi]; }
+      if (area < 10 || wet > area / 2) return false;
+      const c = centroid(pts); const o = b.osm || {}; const cls = b.cls, occ = b.occ || '', bt = o.building || '';
+      const sid = (Math.abs(Math.round(c[0]) * 7919 + Math.round(c[1]) * 104729)) % 1000003; const pick = (L, k) => L[Math.floor(sid / Math.pow(7, k || 0)) % L.length];
+      let flat = false, story = 4, floors = 1, cap = 6, wall, roof;
+      const dense = denseAround(c);
+      if (cls === 'Residential') {
+        wall = pick(RES_WALL); roof = pick(RES_ROOF, 1);
+        if (area < 45 || b.out || ['garage', 'shed', 'garages', 'carport'].includes(bt)) { story = 3; cap = 2; }
+        else if (occ.includes('manufactured') || bt === 'static_caravan') { story = 3; cap = 1; }
+        else if (occ.includes('multi') || bt === 'apartments' || area > 350) { floors = area < 1200 ? 2 : 3; cap = 4; }
+        else floors = area > 150 ? 2 : 1;
+      } else if (cls === 'Commercial') {
+        if (dense) { wall = pick(DT_WALL); roof = B.gray_concrete; flat = true; floors = 2; }
+        else { wall = pick([B.light_gray_concrete, B.quartz_block, B.smooth_sandstone, B.bricks, B.white_terracotta]); roof = B.gray_concrete; flat = area > 250; story = area > 600 ? 5 : 4; }
+      } else if (cls === 'Industrial') { wall = B.light_gray_concrete; roof = B.gray_concrete; flat = true; story = 7; }
+      else if (cls === 'Agriculture') { wall = pick([B.red_terracotta, B.red_terracotta, B.white_terracotta, B.dark_oak_planks]); roof = pick([B.dark_oak_planks, B.deepslate_tiles]); story = area > 120 ? 5 : 3; cap = 5; }
+      else if (['Education', 'Government', 'Assembly'].includes(cls)) { wall = B.bricks; roof = B.gray_concrete; flat = true; floors = 2; }
+      else { wall = pick([B.light_gray_concrete, B.white_terracotta, B.oak_planks]); roof = B.gray_concrete; flat = area > 200; }
+      const lv = parseInt(o['building:levels']); if (lv > 0) floors = Math.min(lv, 12);
+      const hgt = parseFloat(o.height); if (hgt > 0 && !lv) floors = Math.max(1, Math.round(hgt / story));
+      const base = gmax + 1, topY = base + story * floors;
+      const inside = (x, z) => x >= 0 && z >= 0 && x < w && z < h && m[z * w + x];
+      // chessboard distance for roof
+      let dch = null;
+      if (!flat) { dch = new Int16Array(w * h); for (const k of cells) dch[k] = 999; let changed = true, d = 0;
+        for (const k of cells) { const x = k % w, z = (k / w) | 0; if (!inside(x - 1, z) || !inside(x + 1, z) || !inside(x, z - 1) || !inside(x, z + 1) || !inside(x - 1, z - 1) || !inside(x + 1, z + 1) || !inside(x - 1, z + 1) || !inside(x + 1, z - 1)) dch[k] = 0; }
+        while (changed) { changed = false; d++; for (const k of cells) if (dch[k] === 999) { const x = k % w, z = (k / w) | 0; for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (inside(x + dx, z + dz) && dch[(z + dz) * w + x + dx] === d - 1) { dch[k] = d; changed = true; } } if (d > 60) break; } }
+      let doorCand = [];
+      for (const k of cells) {
+        const lx = k % w, lz = (k / w) | 0, X = lx + x0, Z = lz + z0, gi = Z * S + X;
+        bldMask[gi] = 1;
+        for (let y = top[gi] + 1; y < base; y++) ops.add(X, y, Z, B.stone_bricks, 0);
+        const oN = !inside(lx, lz - 1), oS = !inside(lx, lz + 1), oW = !inside(lx - 1, lz), oE = !inside(lx + 1, lz);
+        const edge = oN || oS || oW || oE, corner = (oN || oS) && (oW || oE);
+        for (let f = 0; f < floors; f++) {
+          const fb = base + f * story;
+          if (!edge) ops.add(X, fb, Z, B.spruce_planks, 0);
+          for (let kk = 0; kk < story; kk++) {
+            const y = fb + kk;
+            if (edge) { const win = !corner && (kk === 2 || (kk === 1 && story >= 5) || (kk === 3 && story >= 6)) && ((X + Z) % 3 !== 0); ops.add(X, y, Z, win ? B.glass : wall, 0); }
+            else if (kk > 0) ops.add(X, y, Z, B.air, 0);
+          }
+        }
+        if (flat) { ops.add(X, topY, Z, roof, 0); if (edge) ops.add(X, topY + 1, Z, wall, 0); }
+        else { const rise = Math.min(dch[k], cap); for (let kk = 0; kk <= rise; kk++) ops.add(X, topY + kk, Z, roof, 0); }
+        if (edge && !corner) doorCand.push([X, Z, oN ? 0 : oS ? 1 : oW ? 2 : 3]);
+      }
+      // door toward nearest road
+      if (doorCand.length) {
+        let best = null, bd = Infinity;
+        for (const [X, Z, f] of doorCand) { const [dx, dz] = [[0, -1], [0, 1], [-1, 0], [1, 0]][f]; let d = 0; for (d = 1; d < 40; d++) { const xx = X + dx * d, zz = Z + dz * d; if (xx < 0 || zz < 0 || xx >= S || zz >= S) { d = 99; break; } if (roadMask[zz * S + xx] === 1 || roadMask[zz * S + xx] === 3) break; } if (d < bd) { bd = d; best = [X, Z, f]; } }
+        if (!best) best = doorCand[0];
+        const [X, Z, f] = best; const [dx, dz] = [[0, -1], [0, 1], [-1, 0], [1, 0]][f];
+        ops.add(X, base + 1, Z, door(f, 'lower'), 0); ops.add(X, base + 2, Z, door(f, 'upper'), 0);
+        const ox = X + dx, oz = Z + dz; if (ox >= 0 && oz >= 0 && ox < S && oz < S) { if (top[oz * S + ox] < base) ops.add(ox, base, oz, B.stone_bricks, 0); ops.add(ox, base + 1, oz, B.air, 0); ops.add(ox, base + 2, oz, B.air, 0); }
+      }
+      return true;
+    }
+    function buildLighthouse(L) {
+      const c = centroid(L.pts); const cx = Math.round(c[0]), cz = Math.round(c[1]); if (cx < 6 || cz < 6 || cx >= S - 6 || cz >= S - 6) return;
+      const ht = Math.min(40, Math.max(6, parseFloat(L.tags.height) || 11)); let gmax = -999; const R = 2.6;
+      for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) gmax = Math.max(gmax, wl[(cz + dz) * S + cx + dx] !== -999 ? wl[(cz + dz) * S + cx + dx] : top[(cz + dz) * S + cx + dx]);
+      const base = gmax + 1, colors = L.tags['building:colour'] || L.tags.colour || 'red';
+      const body = /white/.test(colors) ? B.white_concrete : /black/.test(colors) ? B.black_concrete : B.red_concrete;
+      for (let dz = -5; dz <= 5; dz++) for (let dx = -5; dx <= 5; dx++) {
+        const d = Math.hypot(dx, dz), X = cx + dx, Z = cz + dz, gi = Z * S + X;
+        if (d <= R) { for (let y = Math.min(top[gi], wl[gi] === -999 ? 999 : top[gi]) + 1; y <= base; y++) ops.add(X, y, Z, B.stone_bricks, 0); bldMask[gi] = 1; }
+        if (d <= R && d > R - 1.2) for (let y = base + 1; y < base + ht - 2; y++) ops.add(X, y, Z, body, 0);
+        if (d <= R + 1.2) ops.add(X, base + ht - 2, Z, B.black_concrete, 0);
+        if (d <= R - 0.6 && d > R - 1.8) { ops.add(X, base + ht - 1, Z, B.glass, 0); ops.add(X, base + ht, Z, B.glass, 0); }
+        if (d <= R - 0.6) ops.add(X, base + ht + 1, Z, B.black_concrete, 0);
+        if (d <= 0.8) ops.add(X, base + ht + 2, Z, B.black_concrete, 0);
+      }
+    }
+  }
+  function centroid(pts) { let x = 0, z = 0; const n = pts.length - (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1] ? 1 : 0); for (let i = 0; i < n; i++) { x += pts[i][0]; z += pts[i][1]; } return [x / n, z / n]; }
+  function pip(p, pts) { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, zi] = pts[i], [xj, zj] = pts[j]; if ((zi > p[1]) !== (zj > p[1]) && p[0] < (xj - xi) * (p[1] - zi) / (zj - zi) + xi) c = !c; } return c; }
+  function denseAround(c) { // commercial core detection: many commercial-ish buildings within 150 m
+    if (!denseGrid) { denseGrid = new Map(); for (const f of (input.fema || [])) if (f.a.OCC_CLS === 'Commercial' && f.r && f.r[0]) { const [x, z] = PB(f.r[0][0][1], f.r[0][0][0]); const k = ((x / 150) | 0) + ',' + ((z / 150) | 0); denseGrid.set(k, (denseGrid.get(k) || 0) + 1); } }
+    return (denseGrid.get(((c[0] / 150) | 0) + ',' + ((c[1] / 150) | 0)) || 0) >= 8;
+  }
+  // ---------- trees
+  let nT = 0;
+  if (feat.trees) {
+    const can = input.canopy; // {grid Uint8 percent, w, h, cell}
+    const woods = new Uint8Array(G * G);
+    for (const el of osm) { const t = el.tags || {}; if (t.natural === 'wood' || t.landuse === 'forest' || t.natural === 'scrub') for (const ring of polysOf(el)) fillPolygon(woods, G, G, ring.map(([a, b]) => P2(a, b)), t.natural === 'scrub' ? 60 : 100); }
+    const near = distanceTransform(bldMask, S, S, false);
+    const TPL = treeTemplates();
+    const sp = 6;
+    for (let gz = 0; gz < S; gz += sp) for (let gx = 0; gx < S; gx += sp) {
+      const x = Math.min(S - 1, gx + Math.floor(rand() * sp)), z = Math.min(S - 1, gz + Math.floor(rand() * sp)), i = z * S + x;
+      if (wl[i] !== -999 || mat[i] !== B.grass_block || roadMask[i] || near[i] < 3) continue;
+      let ok = false; let pr = 0;
+      if (can) { const cx = Math.min(can.w - 1, Math.floor(x / can.cell)), cz = Math.min(can.h - 1, Math.floor(z / can.cell)); pr = can.grid[cz * can.w + cx] / 100; }
+      pr = Math.max(pr, woods[(z >> 1) * G + (x >> 1)] / 100 * 0.9);
+      if (!can && pr === 0 && near[i] < 45) pr = 0.13; // yard trees when no canopy data
+      ok = rand() < pr * 0.85;
+      if (!ok) continue;
+      // keep 2 blocks from roads
+      let clear = true; for (let dz = -2; dz <= 2 && clear; dz++) for (let dx = -2; dx <= 2; dx++) { const xx = x + dx, zz = z + dz; if (xx >= 0 && zz >= 0 && xx < S && zz < S && roadMask[zz * S + xx]) { clear = false; break; } }
+      if (!clear) continue;
+      const r = rand(); const kind = r < 0.62 ? 0 : r < 0.88 ? 1 : 2; const tp = TPL[kind][Math.floor(rand() * TPL[kind].length)];
+      const y0 = top[i];
+      for (let k = 0; k < tp.length; k += 4) ops.add(x + tp[k], y0 + tp[k + 1], z + tp[k + 2], tp[k + 3], 1);
+      nT++;
+    }
+    log(`Trees: ${nT}`);
+  }
+  // ---------- street signs
+  let nS = 0;
+  if (feat.signs) {
+    const ABBR = [['North ', 'N '], ['South ', 'S '], ['East ', 'E '], ['West ', 'W '], [' Avenue', ' Ave'], [' Street', ' St'], [' Drive', ' Dr'], [' Road', ' Rd'], [' Boulevard', ' Blvd'], [' Parkway', ' Pkwy'], [' Court', ' Ct'], [' Lane', ' Ln'], [' Place', ' Pl'], [' Highway', ' Hwy'], [' Trail', ' Trl'], [' Circle', ' Cir'], [' Terrace', ' Ter']];
+    const short = n => { for (const [a, b] of ABBR) n = n.split(a).join(b); return n.slice(0, 15); };
+    const vmap = new Map();
+    for (const w of ways) { const t = w.tags; if (!t.name || !['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street', 'trunk', 'service', 'pedestrian'].includes(t.highway)) continue;
+      for (const g of w.geometry) { const [x, z] = PB(g.lat, g.lon); if (x < 8 || z < 8 || x >= S - 8 || z >= S - 8) continue; const k = Math.round(x) + ',' + Math.round(z); if (!vmap.has(k)) vmap.set(k, new Set()); vmap.get(k).add(short(t.name)); } }
+    const placed = [];
+    for (const [k, names] of vmap) {
+      if (names.size < 2) continue; const [x, z] = k.split(',').map(Number);
+      if (placed.some(([px, pz]) => Math.abs(px - x) < 20 && Math.abs(pz - z) < 20)) continue;
+      const nm = [...names].sort().slice(0, 2); let done = false;
+      for (const r of [5, 6, 7, 8]) { for (const [dx, dz] of [[1, 1], [-1, 1], [1, -1], [-1, -1], [1, 0], [0, 1], [-1, 0], [0, -1]]) {
+        const sx = x + dx * r, sz = z + dz * r, i = sz * S + sx; if (sx < 0 || sz < 0 || sx >= S || sz >= S || roadMask[i] || bldMask[i] || wl[i] !== -999) continue;
+        const rot = ((Math.round(Math.atan2(-(x - sx), (z - sz)) / (2 * Math.PI) * 16) % 16) + 16) % 16;
+        ops.add(sx, top[i] + 1, sz, sign(rot), 0);
+        const msg = s => JSON.stringify({ text: s });
+        const side = nb.comp({ messages: nb.list('string', [nb.str(msg('')), nb.str(msg(nm[0])), nb.str(msg(nm[1])), nb.str(msg(''))]), color: nb.str('black'), has_glowing_text: nb.byte(0) });
+        const sideB = nb.comp({ messages: nb.list('string', [nb.str(msg('')), nb.str(msg('')), nb.str(msg('')), nb.str(msg(''))]), color: nb.str('black'), has_glowing_text: nb.byte(0) });
+        ops.entity(sx, top[i] + 1, sz, { id: nb.str('minecraft:sign'), front_text: side, back_text: sideB, is_waxed: nb.byte(0) });
+        placed.push([x, z]); nS++; done = true; break; }
+        if (done) break; }
+    }
+    log(`Street signs: ${nS}`);
+  }
+  // ---------- tour stops -> NPC positions
+  const tour = (input.tour || []).map((s, k) => {
+    let [x, z] = PB(s.lat, s.lon); x = Math.round(x); z = Math.round(z);
+    let best = null;
+    for (let r = 0; r < 30 && !best; r++) for (let dz = -r; dz <= r && !best; dz++) for (let dx = -r; dx <= r; dx++) { if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue; const xx = x + dx, zz = z + dz; if (xx < 2 || zz < 2 || xx >= S - 3 || zz >= S - 2) continue; const i = zz * S + xx; if (!bldMask[i] && wl[i] === -999 && !bldMask[i + 2]) { best = [xx, zz]; break; } }
+    if (!best) best = [Math.min(S - 3, Math.max(2, x)), Math.min(S - 3, Math.max(2, z))];
+    const [bx, bz] = best; const i = bz * S + bx;
+    return Object.assign({}, s, { x: bx, y: top[i] + 1, z: bz, n: k + 1 });
+  });
+  // ---------- spawn
+  let spawn;
+  if (tour.length) spawn = [tour[0].x + 2, tour[0].y, tour[0].z];
+  else { let cx = S >> 1, cz = S >> 1; for (let r = 0; r < S / 2; r += 4) { let f = false; for (const [dx, dz] of [[r, 0], [-r, 0], [0, r], [0, -r]]) { const i = (cz + dz) * S + cx + dx; if (wl[i] === -999 && !bldMask[i] && !roadMask[i]) { cx += dx; cz += dz; f = true; break; } } if (f) break; } spawn = [cx, top[cz * S + cx] + 1, cz]; }
+  // ---------- preview (1 px = 4 blocks, top-down shaded)
+  const PV = Math.max(1, Math.floor(S / 1024)) * 2, pw = Math.floor(S / PV), prev = new Uint8ClampedArray(pw * pw * 4);
+  for (let pz = 0; pz < pw; pz++) for (let px = 0; px < pw; px++) {
+    const x = px * PV, z = pz * PV, i = z * S + x; let c;
+    if (bldMask[i]) c = [150, 95, 70]; else if (roadMask[i] === 1) c = [85, 88, 94]; else if (roadMask[i] === 2) c = [130, 133, 132]; else if (roadMask[i] === 3) c = [175, 172, 160];
+    else if (wl[i] !== -999) { const d = Math.min(1, (wl[i] - top[i]) / 14); c = [40 + 70 * (1 - d), 90 + 80 * (1 - d), 190 + 40 * (1 - d)]; }
+    else if (mat[i] === B.sand) c = [222, 208, 160]; else { const h = Math.min(1, Math.max(0, (top[i] - SEA) / 40)); c = [92 + 60 * h, 150 + 30 * h, 60 + 40 * h]; }
+    const xr = Math.min(S - 1, x + PV), zd = Math.min(S - 1, z + PV); const sh = wl[i] !== -999 ? 1 : Math.max(0.65, Math.min(1.3, 1 + (top[z * S + xr] - top[zd * S + x]) * 0.06));
+    const o = (pz * pw + px) * 4; prev[o] = c[0] * sh; prev[o + 1] = c[1] * sh; prev[o + 2] = c[2] * sh; prev[o + 3] = 255;
+  }
+  // ---------- write regions
+  const files = {}; const name = opts.name || 'My Town';
+  const NR = Math.ceil(NC / 32);
+  log('Writing chunks…');
+  const BIOME = nb.comp({ palette: nb.list('string', [nb.str('minecraft:plains')]) });
+  const DV = 3837;
+  let written = 0;
+  for (let rz = 0; rz < NR; rz++) for (let rx = 0; rx < NR; rx++) {
+    const chunks = [];
+    for (let lz = 0; lz < 32; lz++) for (let lx = 0; lx < 32; lx++) {
+      const cx = rx * 32 + lx, cz = rz * 32 + lz; if (cx >= NC || cz >= NC) continue;
+      chunks.push({ idx: lz * 32 + lx, data: opts.zlib(buildChunk(cx, cz)) });
+      written++;
+    }
+    files[`region/r.${rx}.${rz}.mca`] = regionFile(chunks);
+    if (opts.progress) opts.progress(written / (NC * NC));
+  }
+  function buildChunk(cx, cz) {
+    // column data
+    let ymax = -64, ymin = 400;
+    const tops = new Int16Array(256), wls = new Int16Array(256), mats = new Uint16Array(256);
+    for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) { const i = (cz * 16 + z) * S + cx * 16 + x; const k = z * 16 + x; tops[k] = top[i]; wls[k] = wl[i]; mats[k] = mat[i]; ymax = Math.max(ymax, top[i], wl[i]); ymin = Math.min(ymin, top[i]); }
+    const L = ops.lists[cz * NC + cx];
+    if (L) for (let k = 0; k < L.n; k += 2) { const y = (L.a[k] >> 8) - 64; if (y > ymax) ymax = y; }
+    const secTop = Math.min(19, ymax >> 4);
+    const sections = [];
+    const arrs = new Map();
+    const getArr = sy => { let a = arrs.get(sy); if (!a) { a = new Uint16Array(4096); arrs.set(sy, a); } return a; };
+    // base fill
+    for (let sy = -4; sy <= secTop; sy++) {
+      const y0 = sy * 16, y1 = y0 + 15;
+      if (y1 < ymin - 4 && sy > -4) { arrs.set(sy, 'stone'); continue; }
+      const a = getArr(sy);
+      for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+        const k = z * 16 + x, t = tops[k], w = wls[k], m = mats[k]; const under = m === B.sand ? B.sand : m === B.gravel ? B.gravel : B.dirt;
+        for (let y = y0; y <= y1; y++) {
+          let s;
+          if (y === -64) s = B.bedrock; else if (y < t - 3) s = B.stone; else if (y < t) s = (m === B.sand && y < t - 2) ? B.sandstone : under; else if (y === t) s = m; else if (y <= w) s = B.water; else s = B.air;
+          a[((y - y0) * 16 + z) * 16 + x] = s;
+        }
+      }
+    }
+    // ops
+    if (L) for (let k = 0; k < L.n; k += 2) {
+      const p = L.a[k], y = (p >> 8) - 64, lz = (p >> 4) & 15, lx = p & 15, sv = L.a[k + 1], s = sv >> 2, mode = sv & 3;
+      const sy = y >> 4; if (sy > 19) continue;
+      let a = arrs.get(sy);
+      if (a === 'stone') { a = new Uint16Array(4096).fill(B.stone); arrs.set(sy, a); }
+      if (!a) { a = new Uint16Array(4096); arrs.set(sy, a); }
+      const li = ((y - sy * 16) * 16 + lz) * 16 + lx, cur = a[li];
+      if (mode === 0 || (mode === 1 && cur === B.air) || (mode === 2 && (cur === B.air || cur === B.water))) a[li] = s;
+    }
+    const keys = [...arrs.keys()].sort((p, q) => p - q);
+    for (const sy of keys) {
+      const a = arrs.get(sy);
+      let pal, data = null;
+      if (a === 'stone') pal = [B.stone];
+      else {
+        const map = new Map(); const idx = new Uint16Array(4096); pal = [];
+        for (let i = 0; i < 4096; i++) { const s = a[i]; let j = map.get(s); if (j === undefined) { j = pal.length; pal.push(s); map.set(s, j); } idx[i] = j; }
+        if (pal.length === 1 && pal[0] === B.air) continue;
+        if (pal.length > 1) data = packIndices(idx, pal.length);
+      }
+      const bs = { palette: nb.list('compound', pal.map(s => { const S_ = STATES[s]; const c = { Name: nb.str(S_.name) }; if (S_.props) { const p = {}; for (const kk in S_.props) p[kk] = nb.str(S_.props[kk]); c.Properties = nb.comp(p); } return nb.comp(c); })) };
+      if (data) bs.data = nb.longs(data);
+      sections.push(nb.comp({ Y: nb.byte(sy), block_states: nb.comp(bs), biomes: BIOME }));
+    }
+    const ents = (ops.ents.get(cz * NC + cx) || []).map(e => nb.comp(Object.assign({ x: nb.int(e.x), y: nb.int(e.y), z: nb.int(e.z), keepPacked: nb.byte(0) }, e.data)));
+    const root = nb.comp({
+      DataVersion: nb.int(DV), xPos: nb.int(cx), zPos: nb.int(cz), yPos: nb.int(-4), Status: nb.str('minecraft:full'), LastUpdate: nb.long(0), InhabitedTime: nb.long(0),
+      sections: nb.list('compound', sections), block_entities: nb.list('compound', ents), Heightmaps: nb.comp({}), isLightOn: nb.byte(0),
+      fluid_ticks: nb.list('compound', []), block_ticks: nb.list('compound', []), PostProcessing: nb.list('list', []), structures: nb.comp({ References: nb.comp({}), starts: nb.comp({}) }),
+    });
+    return nbtRoot('', root);
+  }
+  function regionFile(chunks) {
+    let total = 8192; for (const c of chunks) total += Math.ceil((c.data.length + 5) / 4096) * 4096;
+    const out = new Uint8Array(total), dv = new DataView(out.buffer); let sec = 2;
+    for (const c of chunks) {
+      const n = Math.ceil((c.data.length + 5) / 4096);
+      dv.setUint32(c.idx * 4, (sec << 8) | n); dv.setUint32(4096 + c.idx * 4, Math.floor(Date.now() / 1000));
+      dv.setUint32(sec * 4096, c.data.length + 1); out[sec * 4096 + 4] = 2; out.set(c.data, sec * 4096 + 5); sec += n;
+    }
+    return out;
+  }
+  // ---------- level.dat
+  const flatLayers = great ? [{ b: 'minecraft:bedrock', h: 1 }, { b: 'minecraft:sand', h: 103 }, { b: 'minecraft:water', h: 23 }] : [{ b: 'minecraft:bedrock', h: 1 }, { b: 'minecraft:stone', h: 120 }, { b: 'minecraft:dirt', h: 5 }, { b: 'minecraft:grass_block', h: 1 }];
+  const gen = nb.comp({ type: nb.str('minecraft:flat'), settings: nb.comp({ biome: nb.str('minecraft:plains'), features: nb.byte(0), lakes: nb.byte(0), layers: nb.list('compound', flatLayers.map(l => nb.comp({ block: nb.str(l.b), height: nb.int(l.h) }))), structure_overrides: nb.list('string', []) }) });
+  const level = nb.comp({ Data: nb.comp({
+    DataVersion: nb.int(DV), version: nb.int(19133), Version: nb.comp({ Id: nb.int(DV), Name: nb.str('1.20.5'), Series: nb.str('main'), Snapshot: nb.byte(0) }),
+    LevelName: nb.str(name), GameType: nb.int(1), allowCommands: nb.byte(1), hardcore: nb.byte(0), Difficulty: nb.byte(0), initialized: nb.byte(1),
+    SpawnX: nb.int(spawn[0]), SpawnY: nb.int(spawn[1]), SpawnZ: nb.int(spawn[2]), SpawnAngle: nb.float(0), DayTime: nb.long(6000), Time: nb.long(6000), LastPlayed: nb.long(Date.now()),
+    GameRules: nb.comp({ doDaylightCycle: nb.str('false'), doMobSpawning: nb.str('false'), doWeatherCycle: nb.str('false'), keepInventory: nb.str('true'), doFireTick: nb.str('false'), mobGriefing: nb.str('false') }),
+    WorldGenSettings: nb.comp({ seed: nb.long(0), generate_features: nb.byte(0), bonus_chest: nb.byte(0), dimensions: nb.comp({
+      'minecraft:overworld': nb.comp({ type: nb.str('minecraft:overworld'), generator: gen }),
+      'minecraft:the_nether': nb.comp({ type: nb.str('minecraft:the_nether'), generator: nb.comp({ type: nb.str('minecraft:noise'), settings: nb.str('minecraft:nether'), biome_source: nb.comp({ type: nb.str('minecraft:multi_noise'), preset: nb.str('minecraft:nether') }) }) }),
+      'minecraft:the_end': nb.comp({ type: nb.str('minecraft:the_end'), generator: nb.comp({ type: nb.str('minecraft:noise'), settings: nb.str('minecraft:end'), biome_source: nb.comp({ type: nb.str('minecraft:the_end') }) }) }),
+    }) }),
+    DataPacks: nb.comp({ Enabled: nb.list('string', [nb.str('vanilla')]), Disabled: nb.list('string', []) }), WasModded: nb.byte(0),
+    BorderCenterX: nb.double(S / 2), BorderCenterZ: nb.double(S / 2), BorderSize: nb.double(60000000),
+  }) });
+  files['level.dat'] = opts.gzip(nbtRoot('', level));
+  const meta = { name, size: S, spawn, tour, greatLake: great ? great.name : null, refElev: ref, vscale: vs, seaY: SEA, counts: { buildings: nB, trees: nT, signs: nS }, area: { lat: area.lat, lon: area.lon, size: S, zone: area.zone, E0: area.E0, N1: area.N1 } };
+  return { files, meta, preview: { w: pw, h: pw, rgba: prev, scale: PV } };
+}
+function treeTemplates() {
+  const out = [[], [], []];
+  const add = (arr, list) => arr.push(Int32Array.from(list.flat()));
+  for (const h of [4, 5, 6]) { const t = []; for (let y = 1; y <= h; y++) t.push([0, y, 0, B.oak_log]);
+    for (const [dy, r] of [[h - 1, 2.6], [h, 2.4], [h + 1, 1.6], [h + 2, 0.9]]) for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) if (dx * dx + dz * dz <= r * r && !(dx === 0 && dz === 0 && dy <= h)) t.push([dx, dy, dz, B.oak_leaves]); add(out[0], t); }
+  for (const h of [5, 6, 7]) { const t = []; for (let y = 1; y <= h; y++) t.push([0, y, 0, B.birch_log]);
+    for (const [dy, r] of [[h - 2, 1.8], [h - 1, 2.2], [h, 1.8], [h + 1, 1.0]]) for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) if (dx * dx + dz * dz <= r * r && !(dx === 0 && dz === 0 && dy <= h)) t.push([dx, dy, dz, B.birch_leaves]); add(out[1], t); }
+  for (const h of [7, 9]) { const t = []; for (let y = 1; y <= h; y++) t.push([0, y, 0, B.spruce_log]);
+    for (let dy = 3; dy <= h + 1; dy++) { const r = Math.max(0.5, 2.8 - (dy - 3) * 2.6 / (h - 1)); for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) if (dx * dx + dz * dz <= r * r && !(dx === 0 && dz === 0 && dy <= h)) t.push([dx, dy, dz, B.spruce_leaves]); } add(out[2], t); }
+  return out;
+}
+
+// ---------------------------------------------------------------- Bedrock level.dat (little-endian) patch + tour pack
+function parseLE(bytes) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength); let p = 8;
+  const rs = () => { const n = v.getUint16(p, true); p += 2; const s = new TextDecoder().decode(bytes.subarray(p, p + n)); p += n; return s; };
+  const rd = t => {
+    switch (t) {
+      case 1: return v.getInt8(p++); case 2: { const x = v.getInt16(p, true); p += 2; return x; } case 3: { const x = v.getInt32(p, true); p += 4; return x; }
+      case 4: { const x = v.getBigInt64(p, true); p += 8; return x; } case 5: { const x = v.getFloat32(p, true); p += 4; return x; } case 6: { const x = v.getFloat64(p, true); p += 8; return x; }
+      case 7: { const n = v.getInt32(p, true); p += 4; const x = bytes.slice(p, p + n); p += n; return x; }
+      case 8: return rs();
+      case 9: { const et = bytes[p++]; const n = v.getInt32(p, true); p += 4; const a = []; for (let i = 0; i < n; i++) a.push(rd(et)); return { et, a }; }
+      case 10: { const o = []; for (;;) { const tt = bytes[p++]; if (!tt) return o; const k = rs(); o.push([k, tt, rd(tt)]); } }
+      case 11: { const n = v.getInt32(p, true); p += 4; const a = []; for (let i = 0; i < n; i++) { a.push(v.getInt32(p, true)); p += 4; } return a; }
+      case 12: { const n = v.getInt32(p, true); p += 4; const a = []; for (let i = 0; i < n; i++) { a.push(v.getBigInt64(p, true)); p += 8; } return a; }
+    }
+  };
+  const t = bytes[p++]; const name = rs(); return { header: v.getInt32(0, true), name, root: rd(t) };
+}
+function writeLE(doc) {
+  const parts = []; let len = 0; const push = u => { parts.push(u); len += u.length; };
+  const num = (n, f, val) => { const b = new Uint8Array(n); const dv = new DataView(b.buffer); dv[f](0, val, true); push(b); };
+  const ws = s => { const e = new TextEncoder().encode(s); num(2, 'setUint16', e.length); push(e); };
+  const wr = (t, x) => {
+    switch (t) {
+      case 1: push(Uint8Array.of(x & 255)); break; case 2: num(2, 'setInt16', x); break; case 3: num(4, 'setInt32', x); break;
+      case 4: num(8, 'setBigInt64', BigInt(x)); break; case 5: num(4, 'setFloat32', x); break; case 6: num(8, 'setFloat64', x); break;
+      case 7: num(4, 'setInt32', x.length); push(x); break; case 8: ws(x); break;
+      case 9: push(Uint8Array.of(x.et)); num(4, 'setInt32', x.a.length); for (const e of x.a) wr(x.et, e); break;
+      case 10: for (const [k, tt, vv] of x) { push(Uint8Array.of(tt)); ws(k); wr(tt, vv); } push(Uint8Array.of(0)); break;
+      case 11: num(4, 'setInt32', x.length); for (const e of x) num(4, 'setInt32', e); break;
+      case 12: num(4, 'setInt32', x.length); for (const e of x) num(8, 'setBigInt64', e); break;
+    }
+  };
+  push(Uint8Array.of(10)); ws(doc.name); wr(10, doc.root);
+  const out = new Uint8Array(8 + len); const dv = new DataView(out.buffer); dv.setInt32(0, doc.header, true); dv.setInt32(4, len, true);
+  let o = 8; for (const p of parts) { out.set(p, o); o += p.length; } return out;
+}
+function setLE(root, key, type, val) { const e = root.find(x => x[0] === key); if (e) { e[1] = type; e[2] = val; } else root.push([key, type, val]); }
+function patchBedrockLevel(bytes, meta) {
+  const doc = parseLE(bytes); const r = doc.root;
+  setLE(r, 'LevelName', 8, meta.name);
+  setLE(r, 'showcoordinates', 1, 1); setLE(r, 'commandsEnabled', 1, 1); setLE(r, 'cheatsEnabled', 1, 1);
+  setLE(r, 'doweathercycle', 1, 0); setLE(r, 'dodaylightcycle', 1, 0); setLE(r, 'doMobSpawning', 1, 0); setLE(r, 'spawnMobs', 1, 0); setLE(r, 'mobgriefing', 1, 0); setLE(r, 'dofiretick', 1, 0);
+  setLE(r, 'GameType', 3, 1);
+  setLE(r, 'SpawnX', 3, meta.spawn[0]); setLE(r, 'SpawnY', 3, meta.spawn[1]); setLE(r, 'SpawnZ', 3, meta.spawn[2]);
+  setLE(r, 'Generator', 3, 2);
+  const layers = meta.greatLake
+    ? { biome_id: 1, block_layers: [{ block_name: 'minecraft:bedrock', count: 1 }, { block_name: 'minecraft:sand', count: 103 }, { block_name: 'minecraft:water', count: 23 }], encoding_version: 6, structure_options: null, world_version: 'version.post_1_18' }
+    : { biome_id: 1, block_layers: [{ block_name: 'minecraft:bedrock', count: 1 }, { block_name: 'minecraft:stone', count: 120 }, { block_name: 'minecraft:dirt', count: 5 }, { block_name: 'minecraft:grass_block', count: 1 }], encoding_version: 6, structure_options: null, world_version: 'version.post_1_18' };
+  setLE(r, 'FlatWorldLayers', 8, JSON.stringify(layers));
+  return writeLE(doc);
+}
+function uuid4(rand) { const h = '0123456789abcdef'; let s = ''; for (let i = 0; i < 32; i++) s += h[Math.floor(rand() * 16)]; return `${s.slice(0, 8)}-${s.slice(8, 12)}-4${s.slice(13, 16)}-a${s.slice(17, 20)}-${s.slice(20, 32)}`; }
+function makeTourPack(meta, seed) {
+  // returns {files:{path:string}, packId}
+  const r = rng(seed || 99); const hid = uuid4(r), mid = uuid4(r); const files = {};
+  const tour = meta.tour || []; const P = 'behavior_packs/town_tour/';
+  files[P + 'manifest.json'] = JSON.stringify({ format_version: 2, header: { name: meta.name + ' Tour', description: 'Guided tour made with Town Builder', uuid: hid, version: [1, 0, 0], min_engine_version: [1, 20, 0] }, modules: [{ type: 'data', uuid: mid, version: [1, 0, 0] }] }, null, 2);
+  const clean = s => String(s || '').replace(/[\u0000-\u001f]/g, m => m === '\n' ? '\n' : ' ');
+  const nm = s => `Stop ${s.n}: ${clean(s.title).slice(0, 28) || 'Tour stop'}`.replace(/"/g, "'");
+  const tp = (s, who) => `tp ${who} ${s.x + 2} ${s.y} ${s.z} facing ${s.x} ${s.y + 1} ${s.z}`;
+  const scenes = tour.map((s, i) => { const nx = tour[(i + 1) % tour.length];
+    let text = clean(s.text); if (s.question) text += '\n\n' + clean(s.question);
+    return { scene_tag: `tour_stop${s.n}`, npc_name: { rawtext: [{ text: nm(s) }] }, text: { rawtext: [{ text }] },
+      buttons: tour.length > 1 ? [{ name: i < tour.length - 1 ? `Go to Stop ${nx.n}` : 'Back to Stop 1', commands: ['/' + tp(nx, '@initiator')] }] : [] }; });
+  files[P + 'dialogue/town_tour.json'] = JSON.stringify({ format_version: '1.17', 'minecraft:npc_dialogue': { scenes } }, null, 2);
+  const F = P + 'functions/';
+  files[F + 'tick.json'] = JSON.stringify({ values: ['tour/tick'] });
+  const setup = ['scoreboard players set #init towntour 1', 'gamerule showcoordinates true', 'gamerule domobspawning false', 'gamerule dodaylightcycle false', 'time set noon', 'gamerule doweathercycle false', 'weather clear'];
+  for (const s of tour) setup.push(`schedule on_area_loaded add ${s.x - 1} ${s.y - 1} ${s.z - 1} ${s.x + 1} ${s.y + 1} ${s.z + 1} tour/npc${s.n}`);
+  if (tour.length) setup.push(`tellraw @a {"rawtext":[{"text":"§6${meta.name} tour ready!§r Find the guide at Stop 1 or type §b/function tour/start§r."}]}`);
+  files[F + 'tour/tick.mcfunction'] = 'scoreboard objectives add towntour dummy\nexecute unless score #init towntour matches 1 run function tour/setup\n';
+  files[F + 'tour/setup.mcfunction'] = setup.join('\n') + '\n';
+  for (const s of tour) {
+    files[F + `tour/npc${s.n}.mcfunction`] = [`kill @e[type=npc,name="${nm(s)}"]`, `summon npc ${s.x} ${s.y} ${s.z} minecraft:entity_spawned "${nm(s)}"`, `dialogue change @e[type=npc,name="${nm(s)}",c=1] tour_stop${s.n}`, `tag @e[type=npc,name="${nm(s)}"] add towntour`].join('\n') + '\n';
+    files[F + `tour/stop${s.n}.mcfunction`] = tp(s, '@s') + '\n';
+  }
+  if (tour.length) files[F + 'tour/start.mcfunction'] = tp(tour[0], '@a') + `\ntellraw @a {"rawtext":[{"text":"§6Welcome to the ${meta.name} tour!§r Talk to each guide, then press the button to go to the next stop."}]}\n`;
+  files[F + 'tour/reset.mcfunction'] = 'kill @e[type=npc,tag=towntour]\nscoreboard players reset #init towntour\n';
+  files[F + 'tour/help.mcfunction'] = `tellraw @s {"rawtext":[{"text":"§6${meta.name}:§r /function tour/start · /function tour/stop1…stop${tour.length || 1} · /function tour/reset (respawn guides)"}]}\n`;
+  files['world_behavior_packs.json'] = JSON.stringify([{ pack_id: hid, version: [1, 0, 0] }]);
+  return files;
+}
+
+const api = { utmZone, ll2utm, utm2ll, makeArea, toBlock, toLatLon, nearGreatLake, GREAT_LAKES, generateWorld, patchBedrockLevel, parseLE, writeLE, makeTourPack };
+if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TownCore = api;
+})(typeof self !== 'undefined' ? self : this);
+</script>
+<script type="text/plain" id="worker-src">
+importScripts('https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js');
+const C = self.TownCore;
+const post = (type, d) => self.postMessage(Object.assign({ type }, d || {}));
+const log = m => post('log', { m });
+async function retry(fn, n, label) { let e; for (let i = 0; i < n; i++) { try { return await fn(); } catch (err) { e = err; await new Promise(r => setTimeout(r, 1200 * (i + 1))); } } throw new Error((label || 'Request') + ' failed: ' + (e && e.message || e)); }
+async function pool(items, n, fn) { let i = 0; const run = async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } }; await Promise.all(Array.from({ length: n }, run)); }
+
+async function fetchElevation(area, frac) {
+  const S = area.size, T = 1024, n = Math.ceil(S / T), elev = new Float32Array(S * S).fill(NaN); const tiles = [];
+  for (let tz = 0; tz < n; tz++) for (let tx = 0; tx < n; tx++) tiles.push([tx, tz]);
+  let done = 0, any = false;
+  await pool(tiles, 4, async ([tx, tz]) => {
+    const w = Math.min(T, S - tx * T), h = Math.min(T, S - tz * T);
+    const xmin = area.E0 + tx * T, ymax = area.N1 - tz * T;
+    const u = `https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=${xmin},${ymax - h},${xmin + w},${ymax}&bboxSR=${area.epsg}&imageSR=${area.epsg}&size=${w},${h}&format=bsq&pixelType=F32&noData=-9999&interpolation=RSP_BilinearInterpolation&f=image`;
+    const buf = await retry(async () => { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); const b = await r.arrayBuffer(); if (b.byteLength < w * h * 4) throw new Error('short response'); return b; }, 4, 'Elevation download');
+    const f = new Float32Array(buf, 0, w * h);
+    for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) { const v = f[z * w + x]; if (v > -1000) { elev[(tz * T + z) * S + tx * T + x] = v; any = true; } }
+    done++; frac(done / tiles.length);
+  });
+  if (!any) throw new Error('No elevation data here. Town Builder works for U.S. locations covered by USGS 3DEP.');
+  return elev;
+}
+async function fetchBathy(area, lake) {
+  const cell = 30, w = Math.ceil(area.size / cell) + 1, h = w;
+  const xmin = area.E0 - cell / 2, ymax = area.N1 + cell / 2;
+  const u = `https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_all/ImageServer/exportImage?bbox=${xmin},${ymax - h * cell},${xmin + w * cell},${ymax}&bboxSR=${area.epsg}&imageSR=${area.epsg}&size=${w},${h}&format=bsq&pixelType=F32&noData=-99999&interpolation=RSP_BilinearInterpolation&f=image`;
+  const buf = await retry(async () => { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }, 3, 'Lake depth download');
+  const f = new Float32Array(buf, 0, w * h), grid = new Float32Array(w * h);
+  // values are depths relative to the lake's low-water datum; if a source reports elevation instead, convert
+  for (let i = 0; i < w * h; i++) { const v = f[i]; grid[i] = !(v > -2000) ? NaN : v > 40 ? v - lake.lwd : v; }
+  return { grid, w, h, cell, x0: 0, z0: 0 };
+}
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+async function fetchOSM(area) {
+  const [s, w, n, e] = area.bboxLL, b = `${(s - 0.002).toFixed(5)},${(w - 0.002).toFixed(5)},${(n + 0.002).toFixed(5)},${(e + 0.002).toFixed(5)}`;
+  const q = `[out:json][timeout:120];(way["highway"](${b});way["building"](${b});relation["building"](${b});way["natural"~"water|wood|scrub|beach|sand|bay"](${b});relation["natural"~"water|wood|scrub|beach|sand"](${b});way["waterway"](${b});relation["waterway"="riverbank"](${b});way["water"](${b});relation["water"](${b});way["landuse"~"forest|reservoir|basin"](${b});relation["landuse"~"forest|reservoir"](${b});way["amenity"="parking"](${b});way["man_made"~"pier|breakwater|lighthouse|boardwalk"](${b});node["man_made"="lighthouse"](${b});way["leisure"="slipway"](${b}););out geom;`;
+  for (const ep of OVERPASS) {
+    try {
+      const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 75000);
+      const r = await fetch(ep, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q), signal: ctl.signal });
+      clearTimeout(tm); if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json(); if (j.elements) return j.elements;
+    } catch (err) { log('Map server busy, trying another…'); }
+  }
+  // fallback: OpenStreetMap API in small tiles
+  log('Using the OpenStreetMap API instead (slower)…');
+  const out = [], seen = new Set(), step = 0.015;
+  const tiles = []; for (let la = s; la < n; la += step) for (let lo = w; lo < e; lo += step) tiles.push([lo, la, Math.min(lo + step, e), Math.min(la + step, n)]);
+  await pool(tiles, 3, async t => {
+    const j = await retry(async () => { const r = await fetch(`https://api.openstreetmap.org/api/0.6/map.json?bbox=${t.map(v => v.toFixed(5)).join(',')}`); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }, 3, 'OpenStreetMap download');
+    const nodes = new Map(), ways = new Map();
+    for (const el of j.elements) { if (el.type === 'node') { nodes.set(el.id, { lat: el.lat, lon: el.lon }); if (el.tags && el.tags.man_made === 'lighthouse' && !seen.has('n' + el.id)) { seen.add('n' + el.id); out.push(el); } } }
+    for (const el of j.elements) if (el.type === 'way') { const g = el.nodes.map(id => nodes.get(id)); ways.set(el.id, g); if (el.tags && !seen.has('w' + el.id) && g.every(Boolean)) { seen.add('w' + el.id); out.push({ type: 'way', tags: el.tags, geometry: g }); } }
+    for (const el of j.elements) if (el.type === 'relation' && el.tags && !seen.has('r' + el.id)) { seen.add('r' + el.id); out.push({ type: 'relation', tags: el.tags, members: el.members.filter(m => m.type === 'way' && ways.has(m.ref) && ways.get(m.ref).every(Boolean)).map(m => ({ type: 'way', role: m.role, geometry: ways.get(m.ref) })) }); }
+  });
+  return out;
+}
+async function fetchFEMA(area) {
+  const [s, w, n, e] = area.bboxLL, base = 'https://services2.arcgis.com/FiaPA4ga0iQKduv3/arcgis/rest/services/USA_Structures_View/FeatureServer/0/query';
+  const g = `geometry=${w},${s},${e},${n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects`;
+  const c = await retry(async () => (await fetch(`${base}?where=1%3D1&${g}&returnCountOnly=true&f=json`)).json(), 3, 'Building count');
+  const out = [];
+  for (let off = 0; off < (c.count || 0); off += 2000) {
+    const j = await retry(async () => { const r = await fetch(`${base}?where=1%3D1&${g}&outFields=OCC_CLS,PRIM_OCC,OUTBLDG,SQMETERS&outSR=4326&geometryPrecision=7&resultOffset=${off}&resultRecordCount=2000&orderByFields=OBJECTID&f=json`); return r.json(); }, 3, 'Building download');
+    for (const f of (j.features || [])) out.push({ a: f.attributes, r: f.geometry && f.geometry.rings });
+  }
+  return out;
+}
+async function fetchCanopy(area) {
+  const cell = 8, w = Math.ceil(area.size / cell), L = 'mrlc_display:nlcd_tcc_conus_2021_v2021-4';
+  const lg = await retry(async () => (await fetch(`https://www.mrlc.gov/geoserver/ows?service=WMS&request=GetLegendGraphic&format=application/json&layer=${L}`)).json(), 2, 'Tree legend');
+  const entries = lg.Legend[0].rules[0].symbolizers[0].Raster.colormap.entries.map(en => { const h = en.color.replace('#', ''); return { r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16), q: parseFloat(en.quantity) }; }).filter(e => e.q >= 0 && e.q <= 100);
+  const u = `https://www.mrlc.gov/geoserver/ows?service=WMS&version=1.1.1&request=GetMap&layers=${L}&styles=&srs=EPSG:${area.epsg}&bbox=${area.E0},${area.N1 - area.size},${area.E0 + area.size},${area.N1}&width=${w}&height=${w}&format=image%2Fpng`;
+  const blob = await retry(async () => { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }, 3, 'Tree canopy download');
+  const bmp = await createImageBitmap(blob); const cv = new OffscreenCanvas(w, w); const cx = cv.getContext('2d'); cx.drawImage(bmp, 0, 0); const px = cx.getImageData(0, 0, w, w).data;
+  const grid = new Uint8Array(w * w); const cache = new Map();
+  for (let i = 0; i < w * w; i++) { if (px[i * 4 + 3] < 10) continue; const key = (px[i * 4] << 16) | (px[i * 4 + 1] << 8) | px[i * 4 + 2]; let q = cache.get(key);
+    if (q === undefined) { let best = 1e9; q = 0; for (const e of entries) { const d = (e.r - px[i * 4]) ** 2 + (e.g - px[i * 4 + 1]) ** 2 + (e.b - px[i * 4 + 2]) ** 2; if (d < best) { best = d; q = e.q; } } cache.set(key, q); }
+    grid[i] = Math.max(0, Math.min(100, q)); }
+  return { grid, w, h: w, cell };
+}
+self.onmessage = async ev => {
+  const { lat, lon, size, name, features, vscale, tour } = ev.data;
+  try {
+    const area = C.makeArea(lat, lon, size);
+    const lakes = C.nearGreatLake(lat, lon);
+    const P = { elev: 0, data: 0, gen: 0 }; const prog = () => post('progress', { f: P.elev * 0.35 + P.data * 0.15 + P.gen * 0.5 });
+    log('Downloading elevation (USGS lidar)…');
+    const tasks = [fetchElevation(area, f => { P.elev = f; prog(); })];
+    tasks.push(lakes.length ? fetchBathy(area, lakes[0]).then(b => { log(`Lake depths loaded (${lakes[0].name}).`); return b; }).catch(e => { log('Lake depths unavailable; using a modeled lake bottom.'); return null; }) : Promise.resolve(null));
+    const needOSM = features.roads || features.buildings || features.signs || features.trees || true;
+    tasks.push(needOSM ? (log('Downloading streets, water and buildings (OpenStreetMap)…'), fetchOSM(area).then(o => { log(`OpenStreetMap: ${o.length} features.`); P.data += 0.5; prog(); return o; }).catch(e => { log('OpenStreetMap unavailable: ' + e.message); return []; })) : Promise.resolve([]));
+    tasks.push(features.buildings ? fetchFEMA(area).then(f => { log(`Building footprints: ${f.length}.`); P.data += 0.3; prog(); return f; }).catch(e => { log('Building footprints unavailable; using OpenStreetMap buildings only.'); return []; }) : Promise.resolve([]));
+    tasks.push(features.trees ? fetchCanopy(area).then(c => { log('Tree canopy loaded.'); P.data += 0.2; prog(); return c; }).catch(e => { log('Tree canopy unavailable; placing yard trees instead.'); return null; }) : Promise.resolve(null));
+    const [elev, bathy, osm, fema, canopy] = await Promise.all(tasks);
+    P.elev = 1; P.data = 1; prog();
+    log('Building the world…');
+    const res = C.generateWorld({ area, elev, bathy, osm, fema, canopy, tour }, { name, features, vscale, seed: Math.floor(lat * 1e4) ^ Math.floor(lon * 1e4), zlib: b => fflate.zlibSync(b, { level: 5 }), gzip: b => fflate.gzipSync(b), progress: f => { P.gen = f; prog(); } }, log);
+    log('Packing the download…');
+    const folder = name.replace(/[^\w\- ]+/g, '').trim() || 'My Town'; const z = {};
+    for (const [p, d] of Object.entries(res.files)) z[folder + '/' + p] = [d, { level: 0 }];
+    z[folder + '/townbuilder.json'] = [fflate.strToU8(JSON.stringify(res.meta)), { level: 6 }];
+    const zip = fflate.zipSync(z);
+    post('done', { zip, meta: res.meta, preview: res.preview, folder }, );
+  } catch (e) { post('error', { m: e.message || String(e) }); }
+};
+</script>
+<script>
+(function(){
+const C = window.TownCore;
+const $ = s => document.querySelector(s);
+const store = { get(k, d) { try { const v = localStorage.getItem('tb_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('tb_' + k, JSON.stringify(v)); } catch (e) {} } };
+let state = Object.assign({ lat: 42.4030, lon: -86.2760, zoom: 14, size: 2048, name: 'My Town', tour: [], vscale: '1', features: { roads: true, buildings: true, trees: true, signs: true } }, store.get('state', {}));
+const save = () => store.set('state', state);
+// ---------- map
+const map = L.map('map', { zoomControl: true }).setView([state.lat, state.lon], state.zoom);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
+const frame = L.polygon([], { color: '#2F6E9E', weight: 3, fill: true, fillOpacity: 0.06, dashArray: null, interactive: false }).addTo(map);
+const grid = L.layerGroup().addTo(map);
+let area = null;
+function drawFrame() {
+  const c = map.getCenter(); state.lat = c.lat; state.lon = c.lng; state.zoom = map.getZoom();
+  area = C.makeArea(c.lat, c.lng, state.size);
+  const corner = (x, z) => C.toLatLon(area, x, z);
+  frame.setLatLngs([corner(0, 0), corner(area.size, 0), corner(area.size, area.size), corner(0, area.size)]);
+  grid.clearLayers();
+  const z = map.getZoom(); const step = z >= 18 ? 16 : z >= 16 ? 128 : z >= 15 ? 512 : 0;
+  if (step) for (let k = step; k < area.size; k += step) {
+    const strong = k % 512 === 0;
+    grid.addLayer(L.polyline([corner(k, 0), corner(k, area.size)], { color: '#2F6E9E', weight: strong ? 1.5 : 0.7, opacity: strong ? 0.55 : 0.35, interactive: false }));
+    grid.addLayer(L.polyline([corner(0, k), corner(area.size, k)], { color: '#2F6E9E', weight: strong ? 1.5 : 0.7, opacity: strong ? 0.55 : 0.35, interactive: false }));
+  }
+  const km = (area.size / 1000).toFixed(1), lake = C.nearGreatLake(c.lat, c.lng)[0];
+  $('#facts').textContent = `${area.size.toLocaleString()} × ${area.size.toLocaleString()} blocks (${km} km square). ${lake ? 'Near ' + lake.name + ': real lake-bottom depths will be added.' : ''}`;
+  markStops(); save();
+}
+map.on('moveend zoomend', drawFrame);
+// ---------- search
+$('#searchForm').addEventListener('submit', async e => {
+  e.preventDefault(); const q = $('#q').value.trim(); if (!q) return;
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'en' } });
+    const j = await r.json();
+    if (!j.length) { $('#maphint').textContent = `No match for “${q}”. Try adding the state, like “Bangor, MI”.`; return; }
+    map.setView([+j[0].lat, +j[0].lon], 15);
+    const nm = j[0].display_name.split(',')[0]; $('#wname').value = nm; state.name = nm; save();
+    $('#maphint').textContent = 'Drag the map to center your town inside the frame.';
+  } catch (err) { $('#maphint').textContent = 'Search is unavailable right now. Drag the map to your town instead.'; }
+});
+// ---------- options
+$('#wname').value = state.name; $('#wname').addEventListener('input', e => { state.name = e.target.value; save(); });
+document.querySelectorAll('#sizeSeg button').forEach(b => { b.setAttribute('aria-pressed', String(+b.dataset.s === state.size)); b.addEventListener('click', () => { state.size = +b.dataset.s; document.querySelectorAll('#sizeSeg button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); drawFrame(); }); });
+for (const [id, k] of [['#fRoads', 'roads'], ['#fBuildings', 'buildings'], ['#fTrees', 'trees'], ['#fSigns', 'signs']]) { const el = $(id); el.checked = state.features[k] !== false; el.addEventListener('change', () => { state.features[k] = el.checked; save(); }); }
+$('#vscale').value = state.vscale; $('#vscale').addEventListener('change', e => { state.vscale = e.target.value; save(); });
+// ---------- tour
+let tourMode = false; const pins = L.layerGroup().addTo(map);
+$('#addStop').addEventListener('click', () => { tourMode = !tourMode; document.body.classList.toggle('tour-mode', tourMode); $('#addStop').setAttribute('aria-pressed', String(tourMode)); $('#addStop').textContent = tourMode ? 'Done adding stops' : 'Add stops on the map'; $('#maphint').textContent = tourMode ? 'Click inside the frame to place a tour stop. Drag a numbered pin to move it.' : 'Drag the map to center your town inside the frame.'; });
+function inside(lat, lon) { const [x, z] = C.toBlock(area, lat, lon); return x > 4 && z > 4 && x < area.size - 4 && z < area.size - 4; }
+map.on('click', e => {
+  if (!tourMode) return;
+  if (!inside(e.latlng.lat, e.latlng.lng)) { $('#maphint').textContent = 'Tour stops need to be inside the frame.'; return; }
+  if (state.tour.length >= 12) { $('#maphint').textContent = 'You can add up to 12 stops.'; return; }
+  state.tour.push({ title: '', text: '', question: '', lat: e.latlng.lat, lon: e.latlng.lng }); renderStops(); markStops(); save();
+  const inputs = document.querySelectorAll('.stop header input'); if (inputs.length) inputs[inputs.length - 1].focus();
+});
+function markStops() {
+  pins.clearLayers();
+  state.tour.forEach((s, i) => {
+    const out = area && !inside(s.lat, s.lon);
+    const m = L.marker([s.lat, s.lon], { draggable: true, title: `Stop ${i + 1}`, icon: L.divIcon({ className: '', html: `<div class="stop-pin" style="width:26px;height:26px;${out ? 'background:#9C3B22' : ''}">${i + 1}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }) });
+    m.on('dragend', ev => { const p = ev.target.getLatLng(); s.lat = p.lat; s.lon = p.lng; save(); markStops(); });
+    pins.addLayer(m);
+  });
+}
+function renderStops() {
+  const ul = $('#stops'); ul.innerHTML = '';
+  state.tour.forEach((s, i) => {
+    const li = document.createElement('li'); li.className = 'stop';
+    li.innerHTML = `<header><span class="num">${i + 1}</span><input type="text" maxlength="28" placeholder="Stop name, like “Lighthouse”" aria-label="Stop ${i + 1} name"><span class="tools"><button type="button" data-a="up" aria-label="Move stop ${i + 1} up">↑</button><button type="button" data-a="down" aria-label="Move stop ${i + 1} down">↓</button><button type="button" data-a="del" aria-label="Delete stop ${i + 1}">Delete</button></span></header>
+      <label>What the guide says</label><textarea maxlength="900" placeholder="Facts students should learn at this spot."></textarea>
+      <label>Question for students (optional)</label><input type="text" maxlength="200" placeholder="THINK: …">`;
+    const [t, x, q] = [li.querySelector('header input'), li.querySelector('textarea'), li.querySelectorAll('input[type=text]')[1]];
+    t.value = s.title; x.value = s.text; q.value = s.question || '';
+    t.oninput = () => { s.title = t.value; save(); }; x.oninput = () => { s.text = x.value; save(); }; q.oninput = () => { s.question = q.value; save(); };
+    li.querySelector('.tools').onclick = ev => { const a = ev.target.dataset.a; if (!a) return;
+      if (a === 'del') state.tour.splice(i, 1); if (a === 'up' && i > 0) state.tour.splice(i - 1, 0, state.tour.splice(i, 1)[0]); if (a === 'down' && i < state.tour.length - 1) state.tour.splice(i + 1, 0, state.tour.splice(i, 1)[0]);
+      renderStops(); markStops(); save(); };
+    ul.appendChild(li);
+  });
+}
+// ---------- build
+const workerURL = URL.createObjectURL(new Blob([$('#core').textContent, '\n', $('#worker-src').textContent], { type: 'text/javascript' }));
+let lastZip = null, lastFolder = '';
+function addLog(ul, m, err) { const li = document.createElement('li'); li.textContent = m; if (err) li.className = 'err'; ul.appendChild(li); ul.scrollTop = ul.scrollHeight; }
+$('#build').addEventListener('click', () => {
+  const bad = state.tour.findIndex(s => !inside(s.lat, s.lon));
+  if (bad >= 0) { addLog($('#log'), `Tour stop ${bad + 1} is outside the frame. Move it inside or delete it.`, true); return; }
+  const missing = state.tour.findIndex(s => !s.title.trim() || !s.text.trim());
+  if (missing >= 0) { addLog($('#log'), `Tour stop ${missing + 1} needs a name and what the guide says.`, true); return; }
+  $('#log').innerHTML = ''; $('#result').classList.remove('on'); $('#bar').style.width = '0';
+  $('#build').disabled = true; $('#build').textContent = 'Building…';
+  const w = new Worker(workerURL); const t0 = performance.now();
+  w.onmessage = ev => {
+    const d = ev.data;
+    if (d.type === 'log') addLog($('#log'), d.m);
+    if (d.type === 'progress') $('#bar').style.width = Math.round(d.f * 100) + '%';
+    if (d.type === 'error') { addLog($('#log'), d.m, true); $('#build').disabled = false; $('#build').textContent = 'Build world'; w.terminate(); }
+    if (d.type === 'done') {
+      w.terminate(); $('#bar').style.width = '100%';
+      lastZip = d.zip; lastFolder = d.folder; store.set('meta_' + d.meta.name, d.meta); store.set('lastMeta', d.meta.name);
+      const cv = $('#preview'); cv.width = d.preview.w; cv.height = d.preview.h; cv.getContext('2d').putImageData(new ImageData(d.preview.rgba, d.preview.w, d.preview.h), 0, 0);
+      const c = d.meta.counts, mb = (d.zip.length / 1048576).toFixed(0);
+      $('#summary').textContent = `Built in ${Math.round((performance.now() - t0) / 1000)} s: ${c.buildings.toLocaleString()} buildings, ${c.trees.toLocaleString()} trees, ${c.signs} street signs${d.meta.tour.length ? ', ' + d.meta.tour.length + ' tour stops' : ''}${d.meta.greatLake ? ', ' + d.meta.greatLake + ' depths' : ''}. Download size ${mb} MB.`;
+      $('#result').classList.add('on'); $('#build').disabled = false; $('#build').textContent = 'Build again';
+      download(new Blob([d.zip], { type: 'application/zip' }), lastFolder + ' (Java).zip');
+    }
+  };
+  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: state.features, vscale: +state.vscale, tour: state.tour });
+});
+$('#dlJava').addEventListener('click', () => { if (lastZip) download(new Blob([lastZip], { type: 'application/zip' }), lastFolder + ' (Java).zip'); });
+function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
+// ---------- finish
+const drop = $('#drop'), fileIn = $('#mcw');
+drop.addEventListener('click', () => fileIn.click()); drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileIn.click(); } });
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); }); drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) finish(e.dataTransfer.files[0]); });
+fileIn.addEventListener('change', () => { if (fileIn.files[0]) finish(fileIn.files[0]); });
+async function finish(file) {
+  const fl = $('#flog'); fl.innerHTML = '';
+  try {
+    addLog(fl, `Reading ${file.name}…`);
+    const files = fflate.unzipSync(new Uint8Array(await file.arrayBuffer()));
+    let prefix = ''; const lv = Object.keys(files).find(p => /(^|\/)level\.dat$/.test(p) && !/region\//.test(p));
+    if (!lv) throw new Error('That file has no level.dat. Choose the .mcworld that Chunker saved.');
+    prefix = lv.slice(0, -'level.dat'.length);
+    if (files[prefix + 'region/'] || Object.keys(files).some(p => p.startsWith(prefix + 'region/'))) throw new Error('That is the Java .zip from step 4. Convert it with Chunker first, then drop the .mcworld here.');
+    const metaName = store.get('lastMeta', null); let meta = metaName ? store.get('meta_' + metaName, null) : null;
+    if (files[prefix + 'townbuilder.json']) meta = JSON.parse(fflate.strFromU8(files[prefix + 'townbuilder.json']));
+    if (!meta) throw new Error('Build the world on this computer first (step 4) so the tour and settings can be added.');
+    files[prefix + 'level.dat'] = C.patchBedrockLevel(files[prefix + 'level.dat'], meta);
+    files[prefix + 'levelname.txt'] = fflate.strToU8(meta.name);
+    const pack = C.makeTourPack(meta, 7);
+    if (meta.tour && meta.tour.length) for (const [p, s] of Object.entries(pack)) files[prefix + p] = fflate.strToU8(s);
+    else { const keep = ['world_behavior_packs.json']; for (const [p, s] of Object.entries(pack)) if (p.includes('/functions/') || keep.includes(p) || p.endsWith('manifest.json')) files[prefix + p] = fflate.strToU8(s); }
+    const out = {}; for (const [p, d] of Object.entries(files)) out[p.slice(prefix.length)] = [d, { level: /\.(ldb|log)$|MANIFEST|CURRENT/.test(p) ? 0 : 6 }];
+    const zip = fflate.zipSync(out);
+    download(new Blob([zip], { type: 'application/octet-stream' }), meta.name.replace(/[^\w\- ]+/g, '').trim() + '.mcworld');
+    addLog(fl, `Done: “${meta.name}.mcworld” is downloading. Double-click it to open in Minecraft Education.`);
+    if (meta.tour && meta.tour.length) addLog(fl, 'Guides appear on first load. Teacher commands: /function tour/start, /function tour/stop1, /function tour/reset.');
+  } catch (e) { addLog(fl, e.message, true); }
+}
+renderStops(); drawFrame();
+})();
+</script>
+</body>
+</html>

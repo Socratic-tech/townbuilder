@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Town Builder for Minecraft Education</title>
+<meta name="description" content="Turn any U.S. town into a Minecraft Education world from real elevation, lake-depth, road and building data, with an optional guided tour.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Pixelify+Sans:wght@600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{
+  --paper:#EDF1EC; --panel:#F8FAF7; --ink:#1E2A23; --muted:#56655C; --line:#C8D2CA;
+  --lake:#2F6E9E; --lake-soft:#D6E5EF; --contour:#8C5A2B; --grass:#4C8A3C; --grass-soft:#DCEAD3; --warn:#9C3B22;
+  --focus:#2F6E9E; --radius:6px;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --paper:#18201C; --panel:#1F2924; --ink:#E6ECE7; --muted:#A3B1A8; --line:#34423A;
+  --lake:#7FB4DA; --lake-soft:#203545; --contour:#D49A61; --grass:#86C070; --grass-soft:#233A25; --warn:#E58B6D; --focus:#7FB4DA; } }
+:root[data-theme="dark"]{ --paper:#18201C; --panel:#1F2924; --ink:#E6ECE7; --muted:#A3B1A8; --line:#34423A;
+  --lake:#7FB4DA; --lake-soft:#203545; --contour:#D49A61; --grass:#86C070; --grass-soft:#233A25; --warn:#E58B6D; --focus:#7FB4DA; }
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--paper);color:var(--ink);font:400 17px/1.5 "Atkinson Hyperlegible",system-ui,sans-serif}
+a{color:var(--lake)}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.app{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(360px,1fr);min-height:100vh}
+.mapcol{position:sticky;top:0;height:100vh;border-right:1px solid var(--line);display:flex;flex-direction:column}
+#map{flex:1;min-height:320px;background:var(--lake-soft)}
+.mapbar{display:flex;gap:8px;padding:12px 16px;background:var(--panel);border-bottom:1px solid var(--line);align-items:center}
+.mapbar input{flex:1}
+.maphint{padding:8px 16px;font-size:14px;color:var(--muted);background:var(--panel);border-top:1px solid var(--line)}
+.side{padding:28px 32px 64px;max-width:720px}
+.brand{font-family:"Pixelify Sans",monospace;font-weight:600;font-size:40px;line-height:1.05;letter-spacing:.5px;margin:0 0 8px;color:var(--grass)}
+.brand span{color:var(--lake)}
+.lede{color:var(--muted);margin:0 0 28px;max-width:60ch}
+ol.steps{list-style:none;margin:0;padding:0;counter-reset:s}
+ol.steps>li{counter-increment:s;position:relative;padding:0 0 28px 52px;border-left:2px dashed var(--line);margin-left:16px}
+ol.steps>li:last-child{border-left-color:transparent}
+ol.steps>li::before{content:counter(s);position:absolute;left:-17px;top:-2px;width:32px;height:32px;display:grid;place-items:center;background:var(--grass);color:#fff;font:600 17px "Pixelify Sans",monospace;border-radius:4px;box-shadow:inset 0 -4px 0 rgba(0,0,0,.22)}
+h2{font-size:21px;margin:0 0 6px;line-height:1.25}
+.step-note{color:var(--muted);margin:0 0 12px;font-size:15px}
+label{display:block;font-weight:700;font-size:15px;margin:12px 0 4px}
+input[type=text],input[type=search],textarea,select{width:100%;font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:8px 10px}
+textarea{min-height:84px;resize:vertical}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.seg button{border:0;border-right:1px solid var(--line);background:var(--panel);color:var(--ink);font:inherit;padding:7px 14px;cursor:pointer}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed=true]{background:var(--grass);color:#fff}
+.checks{display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;margin-top:6px}
+.checks label{font-weight:400;display:flex;gap:8px;align-items:flex-start;margin:0}
+.checks input{margin-top:5px;width:18px;height:18px;accent-color:var(--grass)}
+.facts{font-size:14px;color:var(--muted);margin-top:10px}
+.btn{font:700 16px "Atkinson Hyperlegible",sans-serif;border:0;border-radius:var(--radius);padding:11px 18px;cursor:pointer;background:var(--grass);color:#fff;box-shadow:inset 0 -4px 0 rgba(0,0,0,.2)}
+.btn.secondary{background:var(--panel);color:var(--ink);border:1px solid var(--line);box-shadow:none}
+.btn.lake{background:var(--lake)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.stops{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:12px}
+.stop{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:10px 12px}
+.stop header{display:flex;gap:8px;align-items:center}
+.stop .num{font:600 15px "Pixelify Sans",monospace;background:var(--lake);color:#fff;border-radius:3px;min-width:26px;text-align:center;padding:2px 4px}
+.stop header input{flex:1}
+.stop .tools{display:flex;gap:4px}
+.stop .tools button{border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:4px;padding:2px 8px;cursor:pointer;font:inherit;font-size:14px}
+.stop details summary{cursor:pointer;color:var(--muted);font-size:14px;margin-top:6px}
+.progress{height:10px;background:var(--line);border-radius:3px;overflow:hidden;margin:12px 0 6px}
+.progress i{display:block;height:100%;width:0;background:var(--grass);transition:width .3s}
+.log{font-size:14px;color:var(--muted);max-height:160px;overflow:auto;margin:0;padding:0;list-style:none}
+.log li.err{color:var(--warn);font-weight:700}
+.result{display:none;margin-top:14px;gap:14px;align-items:flex-start}
+.result.on{display:flex;flex-wrap:wrap}
+.result canvas{width:220px;height:220px;image-rendering:pixelated;border:1px solid var(--line);border-radius:4px;background:var(--lake-soft)}
+.drop{border:2px dashed var(--line);border-radius:var(--radius);padding:18px;text-align:center;color:var(--muted);background:var(--panel);cursor:pointer}
+.drop.over{border-color:var(--lake);color:var(--ink)}
+.howto{margin:8px 0 0;padding-left:20px}
+.howto li{margin:4px 0}
+footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid var(--line);padding-top:12px}
+.leaflet-container{font:inherit}
+.stop-pin{background:var(--lake);color:#fff;font:600 14px "Pixelify Sans",monospace;border-radius:3px;display:grid;place-items:center;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.tour-mode #map{cursor:crosshair}
+@media (max-width:900px){
+  .app{grid-template-columns:1fr}
+  .mapcol{position:relative;height:62vh;border-right:0;border-bottom:1px solid var(--line)}
+  .side{padding:20px 16px 48px}
+  .brand{font-size:32px}
+  .checks{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:reduce){ .progress i{transition:none} }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="mapcol">
+    <form class="mapbar" id="searchForm" role="search">
+      <input type="search" id="q" placeholder="Search a town or address (U.S.)" aria-label="Search for a place">
+      <button class="btn secondary" type="submit">Find</button>
+    </form>
+    <div id="map" aria-label="Map. Drag to move the build area."></div>
+    <div class="maphint" id="maphint">Drag the map to center your town inside the frame. Grid lines mark Minecraft chunks (16 × 16 blocks) when you zoom in.</div>
+  </div>
+  <main class="side">
+    <h1 class="brand">Town<span>Builder</span></h1>
+    <p class="lede">Make a Minecraft Education world of a real place: true-to-life hills, rivers and Great Lakes depths, real streets and buildings, and an optional guided tour for students. Every block is one meter.</p>
+    <ol class="steps">
+      <li>
+        <h2>Choose your area</h2>
+        <p class="step-note">Center the frame on the map. Bigger areas take longer to build and to load in class.</p>
+        <label for="wname">World name</label>
+        <input type="text" id="wname" value="My Town" maxlength="40">
+        <label>Size</label>
+        <div class="seg" role="group" aria-label="World size" id="sizeSeg">
+          <button type="button" data-s="1024">1 km</button><button type="button" data-s="2048" aria-pressed="true">2 km</button><button type="button" data-s="3072">3 km</button><button type="button" data-s="4096">4 km</button>
+        </div>
+        <p class="facts" id="facts"></p>
+      </li>
+      <li>
+        <h2>Pick what to include</h2>
+        <p class="step-note">Ground, rivers, lakes and Great Lakes depths are always included.</p>
+        <div class="checks">
+          <label><input type="checkbox" id="fRoads" checked> Roads, sidewalks, bridges and docks</label>
+          <label><input type="checkbox" id="fBuildings" checked> Buildings (with doors and windows)</label>
+          <label><input type="checkbox" id="fTrees" checked> Trees from tree-canopy data</label>
+          <label><input type="checkbox" id="fSigns" checked> Street-name signs at corners</label>
+        </div>
+        <label for="vscale">Hills</label>
+        <select id="vscale"><option value="1">True height (1 block = 1 m)</option><option value="1.5">1.5× taller, easier to see</option><option value="2">2× taller</option></select>
+      </li>
+      <li>
+        <h2>Plan a tour (optional)</h2>
+        <p class="step-note">Each stop becomes a guide character students can talk to, with a button that sends them to the next stop.</p>
+        <button class="btn secondary" type="button" id="addStop" aria-pressed="false">Add stops on the map</button>
+        <ul class="stops" id="stops"></ul>
+      </li>
+      <li>
+        <h2>Build the world</h2>
+        <p class="step-note">Building runs on this computer. Keep this tab open until the download starts.</p>
+        <button class="btn" type="button" id="build">Build world</button>
+        <div class="progress" aria-hidden="true"><i id="bar"></i></div>
+        <ul class="log" id="log" aria-live="polite"></ul>
+        <div class="result" id="result">
+          <canvas id="preview" width="256" height="256" aria-label="Top-down preview of the built world"></canvas>
+          <div>
+            <p id="summary" style="margin:0 0 10px"></p>
+            <button class="btn lake" type="button" id="dlJava">Download Java world (.zip)</button>
+          </div>
+        </div>
+      </li>
+      <li>
+        <h2>Convert it with Chunker</h2>
+        <p class="step-note">Minecraft Education uses the Bedrock format. Chunker is a free converter that runs on your computer.</p>
+        <ol class="howto">
+          <li>Download Chunker from <a href="https://www.chunker.app/" target="_blank" rel="noopener">chunker.app</a> (Mac or Windows).</li>
+          <li>Drag the <b>.zip</b> from step 4 into Chunker.</li>
+          <li>Choose <b>Bedrock</b> as the output and pick the version that matches your Minecraft Education (1.21 works for current versions).</li>
+          <li>Click <b>Convert</b>, then save the <b>.mcworld</b> file.</li>
+        </ol>
+      </li>
+      <li>
+        <h2>Finish for the classroom</h2>
+        <p class="step-note">Drop the .mcworld from Chunker here. This adds the tour guides, turns on coordinates, turns off mobs and night, and names the world. Then double-click the new file to open it in Minecraft Education.</p>
+        <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose the .mcworld file from Chunker">Drop the .mcworld here, or click to choose it</div>
+        <input type="file" id="mcw" accept=".mcworld,.zip" hidden>
+        <ul class="log" id="flog" aria-live="polite"></ul>
+      </li>
+    </ol>
+    <footer>
+      Data: <a href="https://www.usgs.gov/3d-elevation-program" target="_blank" rel="noopener">USGS 3DEP</a> lidar elevation,
+      <a href="https://www.ncei.noaa.gov/products/great-lakes-bathymetry" target="_blank" rel="noopener">NOAA</a> Great Lakes bathymetry,
+      © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (ODbL),
+      <a href="https://gis-fema.hub.arcgis.com/pages/usa-structures" target="_blank" rel="noopener">FEMA USA Structures</a>,
+      <a href="https://www.mrlc.gov/" target="_blank" rel="noopener">NLCD</a> tree canopy. Works for the United States.
+      Building heights are estimated from building type. Made by <a href="https://socratictech.org/">Socratic Tech</a>.
+    </footer>
+  </main>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js"></script>
+<script id="core">/*__CORE__*/</script>
+<script type="text/plain" id="worker-src">
+importScripts('https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js');
+const C = self.TownCore;
+const post = (type, d) => self.postMessage(Object.assign({ type }, d || {}));
+const log = m => post('log', { m });
+async function retry(fn, n, label) { let e; for (let i = 0; i < n; i++) { try { return await fn(); } catch (err) { e = err; await new Promise(r => setTimeout(r, 1200 * (i + 1))); } } throw new Error((label || 'Request') + ' failed: ' + (e && e.message || e)); }
+async function pool(items, n, fn) { let i = 0; const run = async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } }; await Promise.all(Array.from({ length: n }, run)); }
+
+async function fetchElevation(area, frac) {
+  const S = area.size, T = 1024, n = Math.ceil(S / T), elev = new Float32Array(S * S).fill(NaN); const tiles = [];
+  for (let tz = 0; tz < n; tz++) for (let tx = 0; tx < n; tx++) tiles.push([tx, tz]);
+  let done = 0, any = false;
+  await pool(tiles, 4, async ([tx, tz]) => {
+    const w = Math.min(T, S - tx * T), h = Math.min(T, S - tz * T);
+    const xmin = area.E0 + tx * T, ymax = area.N1 - tz * T;
+    const u = `https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=${xmin},${ymax - h},${xmin + w},${ymax}&bboxSR=${area.epsg}&imageSR=${area.epsg}&size=${w},${h}&format=bsq&pixelType=F32&noData=-9999&interpolation=RSP_BilinearInterpolation&f=image`;
+    const buf = await retry(async () => { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); const b = await r.arrayBuffer(); if (b.byteLength < w * h * 4) throw new Error('short response'); return b; }, 4, 'Elevation download');
+    const f = new Float32Array(buf, 0, w * h);
+    for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) { const v = f[z * w + x]; if (v > -1000) { elev[(tz * T + z) * S + tx * T + x] = v; any = true; } }
+    done++; frac(done / tiles.length);
+  });
+  if (!any) throw new Error('No elevation data here. Town Builder works for U.S. locations covered by USGS 3DEP.');
+  return elev;
+}
+async function fetchBathy(area, lake) {
+  const cell = 30, w = Math.ceil(area.size / cell) + 1, h = w;
+  const xmin = area.E0 - cell / 2, ymax = area.N1 + cell / 2;
+  const u = `https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_all/ImageServer/exportImage?bbox=${xmin},${ymax - h * cell},${xmin + w * cell},${ymax}&bboxSR=${area.epsg}&imageSR=${area.epsg}&size=${w},${h}&format=bsq&pixelType=F32&noData=-99999&interpolation=RSP_BilinearInterpolation&f=image`;
+  const buf = await retry(async () => { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }, 3, 'Lake depth download');
+  const f = new Float32Array(buf, 0, w * h), grid = new Float32Array(w * h);
+  // values are depths relative to the lake's low-water datum; if a source reports elevation instead, convert
+  for (let i = 0; i < w * h; i++) { const v = f[i]; grid[i] = !(v > -2000) ? NaN : v > 40 ? v - lake.lwd : v; }
+  return { grid, w, h, cell, x0: 0, z0: 0 };
+}
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+async function fetchOSM(area) {
+  const [s, w, n, e] = area.bboxLL, b = `${(s - 0.002).toFixed(5)},${(w - 0.002).toFixed(5)},${(n + 0.002).toFixed(5)},${(e + 0.002).toFixed(5)}`;
+  const q = `[out:json][timeout:120];(way["highway"](${b});way["building"](${b});relation["building"](${b});way["natural"~"water|wood|scrub|beach|sand|bay"](${b});relation["natural"~"water|wood|scrub|beach|sand"](${b});way["waterway"](${b});relation["waterway"="riverbank"](${b});way["water"](${b});relation["water"](${b});way["landuse"~"forest|reservoir|basin"](${b});relation["landuse"~"forest|reservoir"](${b});way["amenity"="parking"](${b});way["man_made"~"pier|breakwater|lighthouse|boardwalk"](${b});node["man_made"="lighthouse"](${b});way["leisure"="slipway"](${b}););out geom;`;
+  for (const ep of OVERPASS) {
+    try {
+      const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 75000);
+      const r = await fetch(ep, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q), signal: ctl.signal });
+      clearTimeout(tm); if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json(); if (j.elements) return j.elements;
+    } catch (err) { log('Map server busy, trying another…'); }
+  }
+  // fallback: OpenStreetMap API in small tiles
+  log('Using the OpenStreetMap API instead (slower)…');
+  const out = [], seen = new Set(), step = 0.015;
+  const tiles = []; for (let la = s; la < n; la += step) for (let lo = w; lo < e; lo += step) tiles.push([lo, la, Math.min(lo + step, e), Math.min(la + step, n)]);
+  await pool(tiles, 3, async t => {
+    const j = await retry(async () => { const r = await fetch(`https://api.openstreetmap.org/api/0.6/map.json?bbox=${t.map(v => v.toFixed(5)).join(',')}`); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }, 3, 'OpenStreetMap download');
+    const nodes = new Map(), ways = new Map();
+    for (const el of j.elements) { if (el.type === 'node') { nodes.set(el.id, { lat: el.lat, lon: el.lon }); if (el.tags && el.tags.man_made === 'lighthouse' && !seen.has('n' + el.id)) { seen.add('n' + el.id); out.push(el); } } }
+    for (const el of j.elements) if (el.type === 'way') { const g = el.nodes.map(id => nodes.get(id)); ways.set(el.id, g); if (el.tags && !seen.has('w' + el.id) && g.every(Boolean)) { seen.add('w' + el.id); out.push({ type: 'way', tags: el.tags, geometry: g }); } }
+    for (const el of j.elements) if (el.type === 'relation' && el.tags && !seen.has('r' + el.id)) { seen.add('r' + el.id); out.push({ type: 'relation', tags: el.tags, members: el.members.filter(m => m.type === 'way' && ways.has(m.ref) && ways.get(m.ref).every(Boolean)).map(m => ({ type: 'way', role: m.role, geometry: ways.get(m.ref) })) }); }
+  });
+  return out;
+}
+async function fetchFEMA(area) {
+  const [s, w, n, e] = area.bboxLL, base = 'https://services2.arcgis.com/FiaPA4ga0iQKduv3/arcgis/rest/services/USA_Structures_View/FeatureServer/0/query';
+  const g = `geometry=${w},${s},${e},${n}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects`;
+  const c = await retry(async () => (await fetch(`${base}?where=1%3D1&${g}&returnCountOnly=true&f=json`)).json(), 3, 'Building count');
+  const out = [];
+  for (let off = 0; off < (c.count || 0); off += 2000) {
+    const j = await retry(async () => { const r = await fetch(`${base}?where=1%3D1&${g}&outFields=OCC_CLS,PRIM_OCC,OUTBLDG,SQMETERS&outSR=4326&geometryPrecision=7&resultOffset=${off}&resultRecordCount=2000&orderByFields=OBJECTID&f=json`); return r.json(); }, 3, 'Building download');
+    for (const f of (j.features || [])) out.push({ a: f.attributes, r: f.geometry && f.geometry.rings });
+  }
+  return out;
+}
+async function fetchCanopy(area) {
+  const cell = 8, w = Math.ceil(area.size / cell), L = 'mrlc_display:nlcd_tcc_conus_2021_v2021-4';
+  const lg = await retry(async () => (await fetch(`https://www.mrlc.gov/geoserver/ows?service=WMS&request=GetLegendGraphic&format=application/json&layer=${L}`)).json(), 2, 'Tree legend');
+  const entries = lg.Legend[0].rules[0].symbolizers[0].Raster.colormap.entries.map(en => { const h = en.color.replace('#', ''); return { r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16), q: parseFloat(en.quantity) }; }).filter(e => e.q >= 0 && e.q <= 100);
+  const u = `https://www.mrlc.gov/geoserver/ows?service=WMS&version=1.1.1&request=GetMap&layers=${L}&styles=&srs=EPSG:${area.epsg}&bbox=${area.E0},${area.N1 - area.size},${area.E0 + area.size},${area.N1}&width=${w}&height=${w}&format=image%2Fpng`;
+  const blob = await retry(async () => { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }, 3, 'Tree canopy download');
+  const bmp = await createImageBitmap(blob); const cv = new OffscreenCanvas(w, w); const cx = cv.getContext('2d'); cx.drawImage(bmp, 0, 0); const px = cx.getImageData(0, 0, w, w).data;
+  const grid = new Uint8Array(w * w); const cache = new Map();
+  for (let i = 0; i < w * w; i++) { if (px[i * 4 + 3] < 10) continue; const key = (px[i * 4] << 16) | (px[i * 4 + 1] << 8) | px[i * 4 + 2]; let q = cache.get(key);
+    if (q === undefined) { let best = 1e9; q = 0; for (const e of entries) { const d = (e.r - px[i * 4]) ** 2 + (e.g - px[i * 4 + 1]) ** 2 + (e.b - px[i * 4 + 2]) ** 2; if (d < best) { best = d; q = e.q; } } cache.set(key, q); }
+    grid[i] = Math.max(0, Math.min(100, q)); }
+  return { grid, w, h: w, cell };
+}
+self.onmessage = async ev => {
+  const { lat, lon, size, name, features, vscale, tour } = ev.data;
+  try {
+    const area = C.makeArea(lat, lon, size);
+    const lakes = C.nearGreatLake(lat, lon);
+    const P = { elev: 0, data: 0, gen: 0 }; const prog = () => post('progress', { f: P.elev * 0.35 + P.data * 0.15 + P.gen * 0.5 });
+    log('Downloading elevation (USGS lidar)…');
+    const tasks = [fetchElevation(area, f => { P.elev = f; prog(); })];
+    tasks.push(lakes.length ? fetchBathy(area, lakes[0]).then(b => { log(`Lake depths loaded (${lakes[0].name}).`); return b; }).catch(e => { log('Lake depths unavailable; using a modeled lake bottom.'); return null; }) : Promise.resolve(null));
+    const needOSM = features.roads || features.buildings || features.signs || features.trees || true;
+    tasks.push(needOSM ? (log('Downloading streets, water and buildings (OpenStreetMap)…'), fetchOSM(area).then(o => { log(`OpenStreetMap: ${o.length} features.`); P.data += 0.5; prog(); return o; }).catch(e => { log('OpenStreetMap unavailable: ' + e.message); return []; })) : Promise.resolve([]));
+    tasks.push(features.buildings ? fetchFEMA(area).then(f => { log(`Building footprints: ${f.length}.`); P.data += 0.3; prog(); return f; }).catch(e => { log('Building footprints unavailable; using OpenStreetMap buildings only.'); return []; }) : Promise.resolve([]));
+    tasks.push(features.trees ? fetchCanopy(area).then(c => { log('Tree canopy loaded.'); P.data += 0.2; prog(); return c; }).catch(e => { log('Tree canopy unavailable; placing yard trees instead.'); return null; }) : Promise.resolve(null));
+    const [elev, bathy, osm, fema, canopy] = await Promise.all(tasks);
+    P.elev = 1; P.data = 1; prog();
+    log('Building the world…');
+    const res = C.generateWorld({ area, elev, bathy, osm, fema, canopy, tour }, { name, features, vscale, seed: Math.floor(lat * 1e4) ^ Math.floor(lon * 1e4), zlib: b => fflate.zlibSync(b, { level: 5 }), gzip: b => fflate.gzipSync(b), progress: f => { P.gen = f; prog(); } }, log);
+    log('Packing the download…');
+    const folder = name.replace(/[^\w\- ]+/g, '').trim() || 'My Town'; const z = {};
+    for (const [p, d] of Object.entries(res.files)) z[folder + '/' + p] = [d, { level: 0 }];
+    z[folder + '/townbuilder.json'] = [fflate.strToU8(JSON.stringify(res.meta)), { level: 6 }];
+    const zip = fflate.zipSync(z);
+    post('done', { zip, meta: res.meta, preview: res.preview, folder }, );
+  } catch (e) { post('error', { m: e.message || String(e) }); }
+};
+</script>
+<script>
+(function(){
+const C = window.TownCore;
+const $ = s => document.querySelector(s);
+const store = { get(k, d) { try { const v = localStorage.getItem('tb_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('tb_' + k, JSON.stringify(v)); } catch (e) {} } };
+let state = Object.assign({ lat: 42.4030, lon: -86.2760, zoom: 14, size: 2048, name: 'My Town', tour: [], vscale: '1', features: { roads: true, buildings: true, trees: true, signs: true } }, store.get('state', {}));
+const save = () => store.set('state', state);
+// ---------- map
+const map = L.map('map', { zoomControl: true }).setView([state.lat, state.lon], state.zoom);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
+const frame = L.polygon([], { color: '#2F6E9E', weight: 3, fill: true, fillOpacity: 0.06, dashArray: null, interactive: false }).addTo(map);
+const grid = L.layerGroup().addTo(map);
+let area = null;
+function drawFrame() {
+  const c = map.getCenter(); state.lat = c.lat; state.lon = c.lng; state.zoom = map.getZoom();
+  area = C.makeArea(c.lat, c.lng, state.size);
+  const corner = (x, z) => C.toLatLon(area, x, z);
+  frame.setLatLngs([corner(0, 0), corner(area.size, 0), corner(area.size, area.size), corner(0, area.size)]);
+  grid.clearLayers();
+  const z = map.getZoom(); const step = z >= 18 ? 16 : z >= 16 ? 128 : z >= 15 ? 512 : 0;
+  if (step) for (let k = step; k < area.size; k += step) {
+    const strong = k % 512 === 0;
+    grid.addLayer(L.polyline([corner(k, 0), corner(k, area.size)], { color: '#2F6E9E', weight: strong ? 1.5 : 0.7, opacity: strong ? 0.55 : 0.35, interactive: false }));
+    grid.addLayer(L.polyline([corner(0, k), corner(area.size, k)], { color: '#2F6E9E', weight: strong ? 1.5 : 0.7, opacity: strong ? 0.55 : 0.35, interactive: false }));
+  }
+  const km = (area.size / 1000).toFixed(1), lake = C.nearGreatLake(c.lat, c.lng)[0];
+  $('#facts').textContent = `${area.size.toLocaleString()} × ${area.size.toLocaleString()} blocks (${km} km square). ${lake ? 'Near ' + lake.name + ': real lake-bottom depths will be added.' : ''}`;
+  markStops(); save();
+}
+map.on('moveend zoomend', drawFrame);
+// ---------- search
+$('#searchForm').addEventListener('submit', async e => {
+  e.preventDefault(); const q = $('#q').value.trim(); if (!q) return;
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'en' } });
+    const j = await r.json();
+    if (!j.length) { $('#maphint').textContent = `No match for “${q}”. Try adding the state, like “Bangor, MI”.`; return; }
+    map.setView([+j[0].lat, +j[0].lon], 15);
+    const nm = j[0].display_name.split(',')[0]; $('#wname').value = nm; state.name = nm; save();
+    $('#maphint').textContent = 'Drag the map to center your town inside the frame.';
+  } catch (err) { $('#maphint').textContent = 'Search is unavailable right now. Drag the map to your town instead.'; }
+});
+// ---------- options
+$('#wname').value = state.name; $('#wname').addEventListener('input', e => { state.name = e.target.value; save(); });
+document.querySelectorAll('#sizeSeg button').forEach(b => { b.setAttribute('aria-pressed', String(+b.dataset.s === state.size)); b.addEventListener('click', () => { state.size = +b.dataset.s; document.querySelectorAll('#sizeSeg button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); drawFrame(); }); });
+for (const [id, k] of [['#fRoads', 'roads'], ['#fBuildings', 'buildings'], ['#fTrees', 'trees'], ['#fSigns', 'signs']]) { const el = $(id); el.checked = state.features[k] !== false; el.addEventListener('change', () => { state.features[k] = el.checked; save(); }); }
+$('#vscale').value = state.vscale; $('#vscale').addEventListener('change', e => { state.vscale = e.target.value; save(); });
+// ---------- tour
+let tourMode = false; const pins = L.layerGroup().addTo(map);
+$('#addStop').addEventListener('click', () => { tourMode = !tourMode; document.body.classList.toggle('tour-mode', tourMode); $('#addStop').setAttribute('aria-pressed', String(tourMode)); $('#addStop').textContent = tourMode ? 'Done adding stops' : 'Add stops on the map'; $('#maphint').textContent = tourMode ? 'Click inside the frame to place a tour stop. Drag a numbered pin to move it.' : 'Drag the map to center your town inside the frame.'; });
+function inside(lat, lon) { const [x, z] = C.toBlock(area, lat, lon); return x > 4 && z > 4 && x < area.size - 4 && z < area.size - 4; }
+map.on('click', e => {
+  if (!tourMode) return;
+  if (!inside(e.latlng.lat, e.latlng.lng)) { $('#maphint').textContent = 'Tour stops need to be inside the frame.'; return; }
+  if (state.tour.length >= 12) { $('#maphint').textContent = 'You can add up to 12 stops.'; return; }
+  state.tour.push({ title: '', text: '', question: '', lat: e.latlng.lat, lon: e.latlng.lng }); renderStops(); markStops(); save();
+  const inputs = document.querySelectorAll('.stop header input'); if (inputs.length) inputs[inputs.length - 1].focus();
+});
+function markStops() {
+  pins.clearLayers();
+  state.tour.forEach((s, i) => {
+    const out = area && !inside(s.lat, s.lon);
+    const m = L.marker([s.lat, s.lon], { draggable: true, title: `Stop ${i + 1}`, icon: L.divIcon({ className: '', html: `<div class="stop-pin" style="width:26px;height:26px;${out ? 'background:#9C3B22' : ''}">${i + 1}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }) });
+    m.on('dragend', ev => { const p = ev.target.getLatLng(); s.lat = p.lat; s.lon = p.lng; save(); markStops(); });
+    pins.addLayer(m);
+  });
+}
+function renderStops() {
+  const ul = $('#stops'); ul.innerHTML = '';
+  state.tour.forEach((s, i) => {
+    const li = document.createElement('li'); li.className = 'stop';
+    li.innerHTML = `<header><span class="num">${i + 1}</span><input type="text" maxlength="28" placeholder="Stop name, like “Lighthouse”" aria-label="Stop ${i + 1} name"><span class="tools"><button type="button" data-a="up" aria-label="Move stop ${i + 1} up">↑</button><button type="button" data-a="down" aria-label="Move stop ${i + 1} down">↓</button><button type="button" data-a="del" aria-label="Delete stop ${i + 1}">Delete</button></span></header>
+      <label>What the guide says</label><textarea maxlength="900" placeholder="Facts students should learn at this spot."></textarea>
+      <label>Question for students (optional)</label><input type="text" maxlength="200" placeholder="THINK: …">`;
+    const [t, x, q] = [li.querySelector('header input'), li.querySelector('textarea'), li.querySelectorAll('input[type=text]')[1]];
+    t.value = s.title; x.value = s.text; q.value = s.question || '';
+    t.oninput = () => { s.title = t.value; save(); }; x.oninput = () => { s.text = x.value; save(); }; q.oninput = () => { s.question = q.value; save(); };
+    li.querySelector('.tools').onclick = ev => { const a = ev.target.dataset.a; if (!a) return;
+      if (a === 'del') state.tour.splice(i, 1); if (a === 'up' && i > 0) state.tour.splice(i - 1, 0, state.tour.splice(i, 1)[0]); if (a === 'down' && i < state.tour.length - 1) state.tour.splice(i + 1, 0, state.tour.splice(i, 1)[0]);
+      renderStops(); markStops(); save(); };
+    ul.appendChild(li);
+  });
+}
+// ---------- build
+const workerURL = URL.createObjectURL(new Blob([$('#core').textContent, '\n', $('#worker-src').textContent], { type: 'text/javascript' }));
+let lastZip = null, lastFolder = '';
+function addLog(ul, m, err) { const li = document.createElement('li'); li.textContent = m; if (err) li.className = 'err'; ul.appendChild(li); ul.scrollTop = ul.scrollHeight; }
+$('#build').addEventListener('click', () => {
+  const bad = state.tour.findIndex(s => !inside(s.lat, s.lon));
+  if (bad >= 0) { addLog($('#log'), `Tour stop ${bad + 1} is outside the frame. Move it inside or delete it.`, true); return; }
+  const missing = state.tour.findIndex(s => !s.title.trim() || !s.text.trim());
+  if (missing >= 0) { addLog($('#log'), `Tour stop ${missing + 1} needs a name and what the guide says.`, true); return; }
+  $('#log').innerHTML = ''; $('#result').classList.remove('on'); $('#bar').style.width = '0';
+  $('#build').disabled = true; $('#build').textContent = 'Building…';
+  const w = new Worker(workerURL); const t0 = performance.now();
+  w.onmessage = ev => {
+    const d = ev.data;
+    if (d.type === 'log') addLog($('#log'), d.m);
+    if (d.type === 'progress') $('#bar').style.width = Math.round(d.f * 100) + '%';
+    if (d.type === 'error') { addLog($('#log'), d.m, true); $('#build').disabled = false; $('#build').textContent = 'Build world'; w.terminate(); }
+    if (d.type === 'done') {
+      w.terminate(); $('#bar').style.width = '100%';
+      lastZip = d.zip; lastFolder = d.folder; store.set('meta_' + d.meta.name, d.meta); store.set('lastMeta', d.meta.name);
+      const cv = $('#preview'); cv.width = d.preview.w; cv.height = d.preview.h; cv.getContext('2d').putImageData(new ImageData(d.preview.rgba, d.preview.w, d.preview.h), 0, 0);
+      const c = d.meta.counts, mb = (d.zip.length / 1048576).toFixed(0);
+      $('#summary').textContent = `Built in ${Math.round((performance.now() - t0) / 1000)} s: ${c.buildings.toLocaleString()} buildings, ${c.trees.toLocaleString()} trees, ${c.signs} street signs${d.meta.tour.length ? ', ' + d.meta.tour.length + ' tour stops' : ''}${d.meta.greatLake ? ', ' + d.meta.greatLake + ' depths' : ''}. Download size ${mb} MB.`;
+      $('#result').classList.add('on'); $('#build').disabled = false; $('#build').textContent = 'Build again';
+      download(new Blob([d.zip], { type: 'application/zip' }), lastFolder + ' (Java).zip');
+    }
+  };
+  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: state.features, vscale: +state.vscale, tour: state.tour });
+});
+$('#dlJava').addEventListener('click', () => { if (lastZip) download(new Blob([lastZip], { type: 'application/zip' }), lastFolder + ' (Java).zip'); });
+function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
+// ---------- finish
+const drop = $('#drop'), fileIn = $('#mcw');
+drop.addEventListener('click', () => fileIn.click()); drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileIn.click(); } });
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); }); drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) finish(e.dataTransfer.files[0]); });
+fileIn.addEventListener('change', () => { if (fileIn.files[0]) finish(fileIn.files[0]); });
+async function finish(file) {
+  const fl = $('#flog'); fl.innerHTML = '';
+  try {
+    addLog(fl, `Reading ${file.name}…`);
+    const files = fflate.unzipSync(new Uint8Array(await file.arrayBuffer()));
+    let prefix = ''; const lv = Object.keys(files).find(p => /(^|\/)level\.dat$/.test(p) && !/region\//.test(p));
+    if (!lv) throw new Error('That file has no level.dat. Choose the .mcworld that Chunker saved.');
+    prefix = lv.slice(0, -'level.dat'.length);
+    if (files[prefix + 'region/'] || Object.keys(files).some(p => p.startsWith(prefix + 'region/'))) throw new Error('That is the Java .zip from step 4. Convert it with Chunker first, then drop the .mcworld here.');
+    const metaName = store.get('lastMeta', null); let meta = metaName ? store.get('meta_' + metaName, null) : null;
+    if (files[prefix + 'townbuilder.json']) meta = JSON.parse(fflate.strFromU8(files[prefix + 'townbuilder.json']));
+    if (!meta) throw new Error('Build the world on this computer first (step 4) so the tour and settings can be added.');
+    files[prefix + 'level.dat'] = C.patchBedrockLevel(files[prefix + 'level.dat'], meta);
+    files[prefix + 'levelname.txt'] = fflate.strToU8(meta.name);
+    const pack = C.makeTourPack(meta, 7);
+    if (meta.tour && meta.tour.length) for (const [p, s] of Object.entries(pack)) files[prefix + p] = fflate.strToU8(s);
+    else { const keep = ['world_behavior_packs.json']; for (const [p, s] of Object.entries(pack)) if (p.includes('/functions/') || keep.includes(p) || p.endsWith('manifest.json')) files[prefix + p] = fflate.strToU8(s); }
+    const out = {}; for (const [p, d] of Object.entries(files)) out[p.slice(prefix.length)] = [d, { level: /\.(ldb|log)$|MANIFEST|CURRENT/.test(p) ? 0 : 6 }];
+    const zip = fflate.zipSync(out);
+    download(new Blob([zip], { type: 'application/octet-stream' }), meta.name.replace(/[^\w\- ]+/g, '').trim() + '.mcworld');
+    addLog(fl, `Done: “${meta.name}.mcworld” is downloading. Double-click it to open in Minecraft Education.`);
+    if (meta.tour && meta.tour.length) addLog(fl, 'Guides appear on first load. Teacher commands: /function tour/start, /function tour/stop1, /function tour/reset.');
+  } catch (e) { addLog(fl, e.message, true); }
+}
+renderStops(); drawFrame();
+})();
+</script>
+</body>
+</html>
