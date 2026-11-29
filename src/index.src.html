@@ -65,6 +65,10 @@ textarea{min-height:84px;resize:vertical}
 .stop details summary{cursor:pointer;color:var(--muted);font-size:14px;margin-top:6px}
 .progress{height:10px;background:var(--line);border-radius:3px;overflow:hidden;margin:12px 0 6px}
 .progress i{display:block;height:100%;width:0;background:var(--grass);transition:width .3s}
+.eta{margin:0 0 8px;font-weight:700;font-size:15px;min-height:1.4em;font-variant-numeric:tabular-nums}
+.eta .dot{display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--grass);margin-right:8px;vertical-align:1px;animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){ .eta .dot{animation:none} }
 .log{font-size:14px;color:var(--muted);max-height:160px;overflow:auto;margin:0;padding:0;list-style:none}
 .log li.err{color:var(--warn);font-weight:700}
 .result{display:none;margin-top:14px;gap:14px;align-items:flex-start}
@@ -139,6 +143,7 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
         <p class="step-note">Building runs on this computer and takes a minute or two. Keep this tab open until the download starts.</p>
         <button class="btn" type="button" id="build">Build world</button>
         <div class="progress" aria-hidden="true"><i id="bar"></i></div>
+        <p class="eta" id="eta" role="status"></p>
         <ul class="log" id="log" aria-live="polite"></ul>
         <div class="result" id="result">
           <canvas id="preview" width="256" height="256" aria-label="Top-down preview of the built world"></canvas>
@@ -502,12 +507,28 @@ $('#build').addEventListener('click', () => {
   $('#log').innerHTML = ''; $('#result').classList.remove('on'); $('#bar').style.width = '0';
   $('#build').disabled = true; $('#build').textContent = 'Building…';
   const w = new Worker(workerURL); const t0 = performance.now();
+  // time estimate: start from typical build times for this size, then trust the measured pace more as progress grows
+  const typical = { 1024: 45, 2048: 100, 3072: 180, 4096: 280 }[state.size] || 120;
+  let frac = 0;
+  const fmt = sec => sec < 60 ? `${Math.max(5, Math.round(sec / 5) * 5)} sec` : `${Math.round(sec / 60)} min`;
+  const clock = sec => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+  const tick = () => {
+    const t = (performance.now() - t0) / 1000;
+    let left;
+    if (frac < 0.06) left = Math.max(typical - t, 15);
+    else { const measured = t / frac, wgt = Math.min(1, frac * 1.4); left = Math.max(0, wgt * measured + (1 - wgt) * Math.max(typical, t + 10) - t); }
+    const msg = frac >= 0.97 || left < 4 ? 'Almost done…' : `About ${fmt(left)} left`;
+    $('#eta').innerHTML = `<span class="dot" aria-hidden="true"></span>Working · ${clock(t)} elapsed · ${msg}`;
+  };
+  tick(); const timer = setInterval(tick, 1000);
+  const stopTimer = (text) => { clearInterval(timer); $('#eta').textContent = text; };
   w.onmessage = ev => {
     const d = ev.data;
     if (d.type === 'log') addLog($('#log'), d.m);
-    if (d.type === 'progress') $('#bar').style.width = Math.round(d.f * 100) + '%';
-    if (d.type === 'error') { addLog($('#log'), d.m, true); $('#build').disabled = false; $('#build').textContent = 'Build world'; w.terminate(); }
+    if (d.type === 'progress') { frac = Math.max(frac, d.f); $('#bar').style.width = Math.round(d.f * 100) + '%'; }
+    if (d.type === 'error') { stopTimer('Stopped. See the message below.'); addLog($('#log'), d.m, true); $('#build').disabled = false; $('#build').textContent = 'Build world'; w.terminate(); }
     if (d.type === 'done') {
+      stopTimer(`Done in ${clock((performance.now() - t0) / 1000)}.`);
       w.terminate(); $('#bar').style.width = '100%';
       lastName = d.folder + (d.format === 'java' ? ' (Java).zip' : '.mcworld'); lastZip = d.zip;
       const cv = $('#preview'); cv.width = d.preview.w; cv.height = d.preview.h; cv.getContext('2d').putImageData(new ImageData(d.preview.rgba, d.preview.w, d.preview.h), 0, 0);
