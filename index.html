@@ -1008,21 +1008,73 @@ const log = m => post('log', { m });
 async function retry(fn, n, label) { let e; for (let i = 0; i < n; i++) { try { return await fn(); } catch (err) { e = err; await new Promise(r => setTimeout(r, 1200 * (i + 1))); } } throw new Error((label || 'Request') + ' failed: ' + (e && e.message || e)); }
 async function pool(items, n, fn) { let i = 0; const run = async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } }; await Promise.all(Array.from({ length: n }, run)); }
 
+// Elevation: USGS 3DEP 1 m lidar in 512 px tiles (the server times out on bigger ones when busy).
+// A tile that keeps failing is split into quarters; anything still missing is filled from the
+// AWS Terrain Tiles (Terrarium, ~3-10 m) so a slow USGS day never stops a build.
 async function fetchElevation(area, frac) {
-  const S = area.size, T = 1024, n = Math.ceil(S / T), elev = new Float32Array(S * S).fill(NaN); const tiles = [];
-  for (let tz = 0; tz < n; tz++) for (let tx = 0; tx < n; tx++) tiles.push([tx, tz]);
-  let done = 0, any = false;
-  await pool(tiles, 4, async ([tx, tz]) => {
-    const w = Math.min(T, S - tx * T), h = Math.min(T, S - tz * T);
-    const xmin = area.E0 + tx * T, ymax = area.N1 - tz * T;
+  const S = area.size, T = 512, n = Math.ceil(S / T), elev = new Float32Array(S * S).fill(NaN); const tiles = [];
+  for (let tz = 0; tz < n; tz++) for (let tx = 0; tx < n; tx++) tiles.push([tx * T, tz * T, Math.min(T, S - tx * T), Math.min(T, S - tz * T)]);
+  let done = 0, any = false; const failed = [];
+  const usgs = async (x0, z0, w, h, tries) => {
+    const xmin = area.E0 + x0, ymax = area.N1 - z0;
     const u = `https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=${xmin},${ymax - h},${xmin + w},${ymax}&bboxSR=${area.epsg}&imageSR=${area.epsg}&size=${w},${h}&format=bsq&pixelType=F32&noData=-9999&interpolation=RSP_BilinearInterpolation&f=image`;
-    const buf = await retry(async () => { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); const b = await r.arrayBuffer(); if (b.byteLength < w * h * 4) throw new Error('short response'); return b; }, 4, 'Elevation download');
+    const buf = await retry(async () => { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); const b = await r.arrayBuffer(); if (b.byteLength < w * h * 4) throw new Error('short response'); return b; }, tries, 'Elevation download');
     const f = new Float32Array(buf, 0, w * h);
-    for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) { const v = f[z * w + x]; if (v > -1000) { elev[(tz * T + z) * S + tx * T + x] = v; any = true; } }
-    done++; frac(done / tiles.length);
+    for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) { const v = f[z * w + x]; if (v > -1000) { elev[(z0 + z) * S + x0 + x] = v; any = true; } }
+  };
+  await pool(tiles, 4, async ([x0, z0, w, h]) => {
+    try { if (self.FORCE_BACKUP) throw new Error('test'); await usgs(x0, z0, w, h, 3); }
+    catch (e) {
+      const hw = Math.ceil(w / 2), hh = Math.ceil(h / 2);
+      for (const [sx, sz, sw, sh] of [[0, 0, hw, hh], [hw, 0, w - hw, hh], [0, hh, hw, h - hh], [hw, hh, w - hw, h - hh]]) {
+        if (sw <= 0 || sh <= 0) continue;
+        try { if (self.FORCE_BACKUP) throw new Error('test'); await usgs(x0 + sx, z0 + sz, sw, sh, 3); } catch (e2) { failed.push([x0 + sx, z0 + sz, sw, sh]); }
+      }
+    }
+    done++; frac(done / tiles.length * (failed.length ? 0.8 : 1));
   });
+  if (failed.length) {
+    log(`USGS lidar is slow right now; filling ${failed.length} piece(s) from backup terrain data (less detailed).`);
+    await terrarium(area, elev, failed);
+    any = true;
+  }
   if (!any) throw new Error('No elevation data here. Town Builder works for U.S. locations covered by USGS 3DEP.');
+  frac(1);
   return elev;
+}
+async function terrarium(area, elev, rects) {
+  const S = area.size, Z = 15, N = 2 ** Z;
+  const gl = C.nearGreatLake(area.lat, area.lon)[0], lakeRef = gl ? gl.ref - 0.1 : null; // backup data includes lake bottoms; flatten them to the lake surface
+  const merc = (lat, lon) => [(lon + 180) / 360 * N * 256, (1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * N * 256];
+  // exact Mercator pixel coords on a 32-block lattice, bilinear in between
+  const G = 32, L = Math.ceil(S / G) + 1, mx = new Float64Array(L * L), my = new Float64Array(L * L);
+  for (let j = 0; j < L; j++) for (let i = 0; i < L; i++) { const [la, lo] = C.toLatLon(area, i * G + 0.5, j * G + 0.5); const [a, b] = merc(la, lo); mx[j * L + i] = a; my[j * L + i] = b; }
+  const cache = new Map();
+  const tile = async (tx, ty) => {
+    const k = tx + ',' + ty; if (cache.has(k)) return cache.get(k);
+    const p = retry(async () => {
+      const r = await fetch(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${Z}/${tx}/${ty}.png`); if (!r.ok) throw new Error('HTTP ' + r.status);
+      const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+      const cx = new OffscreenCanvas(256, 256).getContext('2d'); cx.drawImage(bmp, 0, 0); const d = cx.getImageData(0, 0, 256, 256).data;
+      const e = new Float32Array(65536); for (let i = 0; i < 65536; i++) e[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768; return e;
+    }, 3, 'Backup terrain download');
+    cache.set(k, p); return p;
+  };
+  for (const [x0, z0, w, h] of rects) {
+    // which tiles does this rectangle need?
+    const need = new Set();
+    for (let z = z0; z <= z0 + h; z += 16) for (let x = x0; x <= x0 + w; x += 16) { const [la, lo] = C.toLatLon(area, x, z); const [a, b] = merc(la, lo); need.add(Math.floor(a / 256) + ',' + Math.floor(b / 256)); }
+    const got = new Map();
+    await pool([...need], 6, async k => { const [tx, ty] = k.split(',').map(Number); got.set(k, await tile(tx, ty)); });
+    const sample = (px, py) => { const tx = Math.floor(px / 256), ty = Math.floor(py / 256), t = got.get(tx + ',' + ty) || cache.get(tx + ',' + ty); if (!t || t.then) return NaN; return t[(Math.floor(py) - ty * 256) * 256 + (Math.floor(px) - tx * 256)]; };
+    for (let z = z0; z < z0 + h; z++) for (let x = x0; x < x0 + w; x++) {
+      const i = Math.min(L - 2, Math.floor(x / G)), j = Math.min(L - 2, Math.floor(z / G)), fx = (x - i * G) / G, fz = (z - j * G) / G;
+      const bl = (a) => a[j * L + i] * (1 - fx) * (1 - fz) + a[j * L + i + 1] * fx * (1 - fz) + a[(j + 1) * L + i] * (1 - fx) * fz + a[(j + 1) * L + i + 1] * fx * fz;
+      const px = bl(mx) - 0.5, py = bl(my) - 0.5, ax = Math.floor(px), ay = Math.floor(py), u = px - ax, v = py - ay;
+      const e = sample(ax, ay) * (1 - u) * (1 - v) + sample(ax + 1, ay) * u * (1 - v) + sample(ax, ay + 1) * (1 - u) * v + sample(ax + 1, ay + 1) * u * v;
+      if (e > -1000) elev[z * S + x] = lakeRef != null && e < lakeRef ? lakeRef : e;
+    }
+  }
 }
 async function fetchBathy(area, lake) {
   const cell = 30, w = Math.ceil(area.size / cell) + 1, h = w;
@@ -1084,7 +1136,7 @@ async function fetchCanopy(area) {
   return { grid, w, h: w, cell };
 }
 self.onmessage = async ev => {
-  const { lat, lon, size, name, features, vscale, tour } = ev.data;
+  const { lat, lon, size, name, features, vscale, tour, forceBackup } = ev.data; self.FORCE_BACKUP = !!forceBackup;
   try {
     const area = C.makeArea(lat, lon, size);
     const lakes = C.nearGreatLake(lat, lon);
@@ -1219,7 +1271,7 @@ $('#build').addEventListener('click', () => {
       download(new Blob([d.zip], { type: 'application/zip' }), lastFolder + ' (Java).zip');
     }
   };
-  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: state.features, vscale: +state.vscale, tour: state.tour });
+  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: state.features, vscale: +state.vscale, tour: state.tour, forceBackup: /[?&]backup=1/.test(location.search) });
 });
 $('#dlJava').addEventListener('click', () => { if (lastZip) download(new Blob([lastZip], { type: 'application/zip' }), lastFolder + ' (Java).zip'); });
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
