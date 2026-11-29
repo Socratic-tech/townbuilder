@@ -151,7 +151,7 @@ class Ops {
     if (L.n + 2 > L.a.length) { const b = new Int32Array(L.a.length * 2); b.set(L.a); L.a = b; }
     L.a[L.n++] = ((y + 64) << 8) | ((z & 15) << 4) | (x & 15); L.a[L.n++] = (state << 2) | (mode || 0);
   }
-  entity(x, y, z, data) { const ci = (z >> 4) * this.nc + (x >> 4); if (!this.ents.has(ci)) this.ents.set(ci, []); this.ents.get(ci).push({ x, y, z, data }); }
+  entity(x, y, z, data, lines) { const ci = (z >> 4) * this.nc + (x >> 4); if (!this.ents.has(ci)) this.ents.set(ci, []); this.ents.get(ci).push({ x, y, z, data, lines }); }
 }
 
 // ---------------------------------------------------------------- NBT (big-endian) writer
@@ -424,6 +424,30 @@ function generateWorld(input, opts, log) {
     for (let i = 0; i < S * S; i++) if (dock[i] && wl[i] !== -999) ops.add(i % S, wl[i] + 1, (i / S) | 0, B.spruce_slab, 0);
     log(`Roads: ${roads.length} ways, ${bridges.length} bridges`);
   }
+  // ---------- lidar points (optional): heights above bare ground, bucketed on an 8 m grid
+  let lid = null, nLidar = 0;
+  if (input.lidar && input.lidar.n > 0) {
+    const L = input.lidar, n = L.n, C8 = Math.ceil(S / 8);
+    // datum offset: lidar ground points vs our elevation model (handles ellipsoid vs orthometric heights)
+    const d = [];
+    for (let i = 0; i < L.gn; i++) { const x = L.gx[i] | 0, z = L.gz[i] | 0; if (x >= 0 && z >= 0 && x < S && z < S) d.push(L.ge[i] - elev[z * S + x]); }
+    d.sort((a, b) => a - b); const off = d.length > 50 ? d[d.length >> 1] : 0;
+    const h = new Float32Array(n), cell = new Int32Array(n), cnt = new Int32Array(C8 * C8 + 1);
+    for (let i = 0; i < n; i++) { const x = L.x[i] | 0, z = L.z[i] | 0; if (x < 0 || z < 0 || x >= S || z >= S) { cell[i] = -1; continue; } h[i] = L.e[i] - off - elev[z * S + x]; cell[i] = (z >> 3) * C8 + (x >> 3); cnt[cell[i] + 1]++; }
+    for (let c = 0; c < C8 * C8; c++) cnt[c + 1] += cnt[c];
+    const idx = new Int32Array(n), fill = cnt.slice(0, C8 * C8);
+    for (let i = 0; i < n; i++) if (cell[i] >= 0) idx[fill[cell[i]]++] = i;
+    lid = { L, h, idx, start: cnt, C8 };
+    log(`Lidar: ${n.toLocaleString()} points (ground offset ${off.toFixed(1)} m)`);
+  }
+  function lidarHeights(m, w, hgt, x0, z0) { // heights of points falling inside a footprint raster
+    if (!lid) return null; const out = [];
+    for (let cz = z0 >> 3; cz <= (z0 + hgt) >> 3; cz++) for (let cx = x0 >> 3; cx <= (x0 + w) >> 3; cx++) {
+      if (cx < 0 || cz < 0 || cx >= lid.C8 || cz >= lid.C8) continue; const c = cz * lid.C8 + cx;
+      for (let k = lid.start[c]; k < lid.start[c + 1]; k++) { const i = lid.idx[k]; const lx = (lid.L.x[i] | 0) - x0, lz = (lid.L.z[i] | 0) - z0; if (lx >= 0 && lz >= 0 && lx < w && lz < hgt && m[lz * w + lx]) out.push(lid.h[i]); }
+    }
+    return out;
+  }
   // ---------- buildings
   let nB = 0;
   const lighthouses = [];
@@ -449,7 +473,7 @@ function generateWorld(input, opts, log) {
       const r = buildOne(b); if (r) nB++;
     }
     for (const L of lighthouses) buildLighthouse(L);
-    log(`Buildings: ${nB}${lighthouses.length ? ' + ' + lighthouses.length + ' lighthouse(s)' : ''}`);
+    log(`Buildings: ${nB}${lighthouses.length ? ' + ' + lighthouses.length + ' lighthouse(s)' : ''}${lid ? ` (${nLidar} with lidar-measured heights)` : ''}`);
     function buildOne(b) {
       const pts = b.pts; if (pts.length < 3) return false;
       let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
@@ -479,6 +503,17 @@ function generateWorld(input, opts, log) {
       else { wall = pick([B.light_gray_concrete, B.white_terracotta, B.oak_planks]); roof = B.gray_concrete; flat = area > 200; }
       const lv = parseInt(o['building:levels']); if (lv > 0) floors = Math.min(lv, 12);
       const hgt = parseFloat(o.height); if (hgt > 0 && !lv) floors = Math.max(1, Math.round(hgt / story));
+      // measured heights from lidar beat any estimate: eave ~ 15th percentile of roof points, ridge ~ 90th
+      const lh = lidarHeights(m, w, h, x0, z0);
+      if (lh && lh.length >= Math.max(6, area * 0.15)) {
+        lh.sort((a, b) => a - b); const q = f => lh[Math.min(lh.length - 1, Math.floor(f * lh.length))];
+        let eave = q(0.15); if (eave < 2.2) eave = q(0.35); const ridge = q(0.9);
+        if (eave >= 2.2) {
+          const wallH = Math.min(80, eave); floors = Math.max(1, Math.round(wallH / 3.3)); story = Math.min(6, Math.max(3, Math.round(wallH / floors)));
+          const rise = Math.round(ridge - wallH); flat = rise <= 1 || cls === 'Industrial'; cap = Math.max(1, Math.min(14, rise));
+          nLidar++;
+        }
+      }
       const base = gmax + 1, topY = base + story * floors;
       const inside = (x, z) => x >= 0 && z >= 0 && x < w && z < h && m[z * w + x];
       // chessboard distance for roof
@@ -588,7 +623,7 @@ function generateWorld(input, opts, log) {
         const msg = s => JSON.stringify({ text: s });
         const side = nb.comp({ messages: nb.list('string', [nb.str(msg('')), nb.str(msg(nm[0])), nb.str(msg(nm[1])), nb.str(msg(''))]), color: nb.str('black'), has_glowing_text: nb.byte(0) });
         const sideB = nb.comp({ messages: nb.list('string', [nb.str(msg('')), nb.str(msg('')), nb.str(msg('')), nb.str(msg(''))]), color: nb.str('black'), has_glowing_text: nb.byte(0) });
-        ops.entity(sx, top[i] + 1, sz, { id: nb.str('minecraft:sign'), front_text: side, back_text: sideB, is_waxed: nb.byte(0) });
+        ops.entity(sx, top[i] + 1, sz, { id: nb.str('minecraft:sign'), front_text: side, back_text: sideB, is_waxed: nb.byte(0) }, ['', nm[0], nm[1], '']);
         placed.push([x, z]); nS++; done = true; break; }
         if (done) break; }
     }
@@ -617,35 +652,17 @@ function generateWorld(input, opts, log) {
     const xr = Math.min(S - 1, x + PV), zd = Math.min(S - 1, z + PV); const sh = wl[i] !== -999 ? 1 : Math.max(0.65, Math.min(1.3, 1 + (top[z * S + xr] - top[zd * S + x]) * 0.06));
     const o = (pz * pw + px) * 4; prev[o] = c[0] * sh; prev[o + 1] = c[1] * sh; prev[o + 2] = c[2] * sh; prev[o + 3] = 255;
   }
-  // ---------- write regions
+  // ---------- chunk contents (shared by the Java and Bedrock writers)
   const files = {}; const name = opts.name || 'My Town';
-  const NR = Math.ceil(NC / 32);
-  log('Writing chunks…');
-  const BIOME = nb.comp({ palette: nb.list('string', [nb.str('minecraft:plains')]) });
-  const DV = 3837;
-  let written = 0;
-  for (let rz = 0; rz < NR; rz++) for (let rx = 0; rx < NR; rx++) {
-    const chunks = [];
-    for (let lz = 0; lz < 32; lz++) for (let lx = 0; lx < 32; lx++) {
-      const cx = rx * 32 + lx, cz = rz * 32 + lz; if (cx >= NC || cz >= NC) continue;
-      chunks.push({ idx: lz * 32 + lx, data: opts.zlib(buildChunk(cx, cz)) });
-      written++;
-    }
-    files[`region/r.${rx}.${rz}.mca`] = regionFile(chunks);
-    if (opts.progress) opts.progress(written / (NC * NC));
-  }
-  function buildChunk(cx, cz) {
-    // column data
+  function chunkSections(cx, cz) {
     let ymax = -64, ymin = 400;
     const tops = new Int16Array(256), wls = new Int16Array(256), mats = new Uint16Array(256);
     for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) { const i = (cz * 16 + z) * S + cx * 16 + x; const k = z * 16 + x; tops[k] = top[i]; wls[k] = wl[i]; mats[k] = mat[i]; ymax = Math.max(ymax, top[i], wl[i]); ymin = Math.min(ymin, top[i]); }
     const L = ops.lists[cz * NC + cx];
     if (L) for (let k = 0; k < L.n; k += 2) { const y = (L.a[k] >> 8) - 64; if (y > ymax) ymax = y; }
     const secTop = Math.min(19, ymax >> 4);
-    const sections = [];
     const arrs = new Map();
     const getArr = sy => { let a = arrs.get(sy); if (!a) { a = new Uint16Array(4096); arrs.set(sy, a); } return a; };
-    // base fill
     for (let sy = -4; sy <= secTop; sy++) {
       const y0 = sy * 16, y1 = y0 + 15;
       if (y1 < ymin - 4 && sy > -4) { arrs.set(sy, 'stone'); continue; }
@@ -659,7 +676,6 @@ function generateWorld(input, opts, log) {
         }
       }
     }
-    // ops
     if (L) for (let k = 0; k < L.n; k += 2) {
       const p = L.a[k], y = (p >> 8) - 64, lz = (p >> 4) & 15, lx = p & 15, sv = L.a[k + 1], s = sv >> 2, mode = sv & 3;
       const sy = y >> 4; if (sy > 19) continue;
@@ -669,59 +685,260 @@ function generateWorld(input, opts, log) {
       const li = ((y - sy * 16) * 16 + lz) * 16 + lx, cur = a[li];
       if (mode === 0 || (mode === 1 && cur === B.air) || (mode === 2 && (cur === B.air || cur === B.water))) a[li] = s;
     }
-    const keys = [...arrs.keys()].sort((p, q) => p - q);
-    for (const sy of keys) {
-      const a = arrs.get(sy);
-      let pal, data = null;
-      if (a === 'stone') pal = [B.stone];
-      else {
-        const map = new Map(); const idx = new Uint16Array(4096); pal = [];
-        for (let i = 0; i < 4096; i++) { const s = a[i]; let j = map.get(s); if (j === undefined) { j = pal.length; pal.push(s); map.set(s, j); } idx[i] = j; }
-        if (pal.length === 1 && pal[0] === B.air) continue;
-        if (pal.length > 1) data = packIndices(idx, pal.length);
+    return { arrs, ents: ops.ents.get(cz * NC + cx) || [] };
+  }
+  const meta = { name, size: S, spawn, tour, greatLake: great ? great.name : null, refElev: ref, vscale: vs, seaY: SEA, counts: { buildings: nB, trees: nT, signs: nS, lidarHeights: nLidar }, area: { lat: area.lat, lon: area.lon, size: S, zone: area.zone, E0: area.E0, N1: area.N1 } };
+  log('Writing chunks…');
+  if (opts.format === 'java') writeJava(); else writeBedrockWorld();
+  // ---------- Bedrock (.mcworld contents): LevelDB written directly, same layout Chunker produces
+  function writeBedrockWorld() {
+    // units in key order: each chunk's records share an 8-byte prefix; "digp" actor-list keys (empty) sort among them
+    const units = [];
+    const le = (cx, cz) => { const k = new Uint8Array(8); const d = new DataView(k.buffer); d.setInt32(0, cx, true); d.setInt32(4, cz, true); return k; };
+    for (let cz = 0; cz < NC; cz++) for (let cx = 0; cx < NC; cx++) {
+      units.push({ k: le(cx, cz), cx, cz });
+      const dk = new Uint8Array(12); dk.set([0x64, 0x69, 0x67, 0x70]); dk.set(le(cx, cz), 4); units.push({ k: dk, digp: true });
+    }
+    units.sort((a, b) => cmpBytes(a.k, b.k));
+    const sst = new SSTWriter(opts.deflateRaw);
+    let done = 0; const EMPTY = new Uint8Array(0);
+    for (const u of units) {
+      if (u.digp) { sst.add(u.k, EMPTY); continue; }
+      const cx = u.cx, cz = u.cz;
+      const { arrs, ents } = chunkSections(cx, cz);
+      const base = new Uint8Array(8); const dv = new DataView(base.buffer); dv.setInt32(0, cx, true); dv.setInt32(4, cz, true);
+      const key = (tag, y) => { const k = new Uint8Array(y === undefined ? 9 : 10); k.set(base); k[8] = tag; if (y !== undefined) k[9] = y & 255; return k; };
+      const entries = [[key(0x2b), DATA3D], [key(0x2c), Uint8Array.of(0x28)], [key(0x31), bedrockSigns(ents)], [key(0x3d), Uint8Array.of(0)], [key(0x40), Uint8Array.of(0, 5)], [key(0x76), Uint8Array.of(7)]];
+      for (const [sy, a] of arrs) { const v = encodeSubchunk(sy, a); if (v) entries.push([key(0x2f, sy), v]); }
+      entries.sort((p, q) => cmpBytes(p[0], q[0]));
+      for (const [k, v] of entries) sst.add(k, v);
+      if (++done % 256 === 0 && opts.progress) opts.progress(done / (NC * NC));
+    }
+    const { ldb, smallest, largest, lastSeq } = sst.finish();
+    files['db/000005.ldb'] = ldb;
+    files['db/000004.log'] = new Uint8Array(0);
+    files['db/MANIFEST-000002'] = manifest(ldb.length, smallest, largest, lastSeq);
+    files['db/CURRENT'] = new TextEncoder().encode('MANIFEST-000002\n');
+    files['level.dat'] = patchBedrockLevel(b64bytes(LEVEL_TEMPLATE), meta);
+    files['levelname.txt'] = new TextEncoder().encode(name);
+    if (tour.length) for (const [p, t] of Object.entries(makeTourPack(meta, 7))) files[p] = new TextEncoder().encode(t);
+    if (opts.progress) opts.progress(1);
+  }
+  // ---------- Java (Anvil region files) for people who want Java Edition
+  function writeJava() {
+    const NR = Math.ceil(NC / 32);
+    const BIOME = nb.comp({ palette: nb.list('string', [nb.str('minecraft:plains')]) });
+    const DV = 3837;
+    let written = 0;
+    for (let rz = 0; rz < NR; rz++) for (let rx = 0; rx < NR; rx++) {
+      const chunks = [];
+      for (let lz = 0; lz < 32; lz++) for (let lx = 0; lx < 32; lx++) {
+        const cx = rx * 32 + lx, cz = rz * 32 + lz; if (cx >= NC || cz >= NC) continue;
+        chunks.push({ idx: lz * 32 + lx, data: opts.zlib(javaChunk(cx, cz)) });
+        written++;
       }
-      const bs = { palette: nb.list('compound', pal.map(s => { const S_ = STATES[s]; const c = { Name: nb.str(S_.name) }; if (S_.props) { const p = {}; for (const kk in S_.props) p[kk] = nb.str(S_.props[kk]); c.Properties = nb.comp(p); } return nb.comp(c); })) };
-      if (data) bs.data = nb.longs(data);
-      sections.push(nb.comp({ Y: nb.byte(sy), block_states: nb.comp(bs), biomes: BIOME }));
+      files[`region/r.${rx}.${rz}.mca`] = regionFile(chunks);
+      if (opts.progress) opts.progress(written / (NC * NC));
     }
-    const ents = (ops.ents.get(cz * NC + cx) || []).map(e => nb.comp(Object.assign({ x: nb.int(e.x), y: nb.int(e.y), z: nb.int(e.z), keepPacked: nb.byte(0) }, e.data)));
-    const root = nb.comp({
-      DataVersion: nb.int(DV), xPos: nb.int(cx), zPos: nb.int(cz), yPos: nb.int(-4), Status: nb.str('minecraft:full'), LastUpdate: nb.long(0), InhabitedTime: nb.long(0),
-      sections: nb.list('compound', sections), block_entities: nb.list('compound', ents), Heightmaps: nb.comp({}), isLightOn: nb.byte(0),
-      fluid_ticks: nb.list('compound', []), block_ticks: nb.list('compound', []), PostProcessing: nb.list('list', []), structures: nb.comp({ References: nb.comp({}), starts: nb.comp({}) }),
-    });
-    return nbtRoot('', root);
-  }
-  function regionFile(chunks) {
-    let total = 8192; for (const c of chunks) total += Math.ceil((c.data.length + 5) / 4096) * 4096;
-    const out = new Uint8Array(total), dv = new DataView(out.buffer); let sec = 2;
-    for (const c of chunks) {
-      const n = Math.ceil((c.data.length + 5) / 4096);
-      dv.setUint32(c.idx * 4, (sec << 8) | n); dv.setUint32(4096 + c.idx * 4, Math.floor(Date.now() / 1000));
-      dv.setUint32(sec * 4096, c.data.length + 1); out[sec * 4096 + 4] = 2; out.set(c.data, sec * 4096 + 5); sec += n;
+    function javaChunk(cx, cz) {
+      const { arrs, ents } = chunkSections(cx, cz); const sections = [];
+      for (const sy of [...arrs.keys()].sort((p, q) => p - q)) {
+        const a = arrs.get(sy); let pal, data = null;
+        if (a === 'stone') pal = [B.stone];
+        else {
+          const map = new Map(); const idx = new Uint16Array(4096); pal = [];
+          for (let i = 0; i < 4096; i++) { const s = a[i]; let j = map.get(s); if (j === undefined) { j = pal.length; pal.push(s); map.set(s, j); } idx[i] = j; }
+          if (pal.length === 1 && pal[0] === B.air) continue;
+          if (pal.length > 1) data = packIndices(idx, pal.length);
+        }
+        const bs = { palette: nb.list('compound', pal.map(s => { const S_ = STATES[s]; const c = { Name: nb.str(S_.name) }; if (S_.props) { const p = {}; for (const kk in S_.props) p[kk] = nb.str(S_.props[kk]); c.Properties = nb.comp(p); } return nb.comp(c); })) };
+        if (data) bs.data = nb.longs(data);
+        sections.push(nb.comp({ Y: nb.byte(sy), block_states: nb.comp(bs), biomes: BIOME }));
+      }
+      const je = ents.map(e => nb.comp(Object.assign({ x: nb.int(e.x), y: nb.int(e.y), z: nb.int(e.z), keepPacked: nb.byte(0) }, e.data)));
+      return nbtRoot('', nb.comp({
+        DataVersion: nb.int(DV), xPos: nb.int(cx), zPos: nb.int(cz), yPos: nb.int(-4), Status: nb.str('minecraft:full'), LastUpdate: nb.long(0), InhabitedTime: nb.long(0),
+        sections: nb.list('compound', sections), block_entities: nb.list('compound', je), Heightmaps: nb.comp({}), isLightOn: nb.byte(0),
+        fluid_ticks: nb.list('compound', []), block_ticks: nb.list('compound', []), PostProcessing: nb.list('list', []), structures: nb.comp({ References: nb.comp({}), starts: nb.comp({}) }),
+      }));
     }
-    return out;
+    function regionFile(chunks) {
+      let total = 8192; for (const c of chunks) total += Math.ceil((c.data.length + 5) / 4096) * 4096;
+      const out = new Uint8Array(total), dv = new DataView(out.buffer); let sec = 2;
+      for (const c of chunks) {
+        const n = Math.ceil((c.data.length + 5) / 4096);
+        dv.setUint32(c.idx * 4, (sec << 8) | n); dv.setUint32(4096 + c.idx * 4, Math.floor(Date.now() / 1000));
+        dv.setUint32(sec * 4096, c.data.length + 1); out[sec * 4096 + 4] = 2; out.set(c.data, sec * 4096 + 5); sec += n;
+      }
+      return out;
+    }
+    const flatLayers = great ? [{ b: 'minecraft:bedrock', h: 1 }, { b: 'minecraft:sand', h: 103 }, { b: 'minecraft:water', h: 23 }] : [{ b: 'minecraft:bedrock', h: 1 }, { b: 'minecraft:stone', h: 120 }, { b: 'minecraft:dirt', h: 5 }, { b: 'minecraft:grass_block', h: 1 }];
+    const gen = nb.comp({ type: nb.str('minecraft:flat'), settings: nb.comp({ biome: nb.str('minecraft:plains'), features: nb.byte(0), lakes: nb.byte(0), layers: nb.list('compound', flatLayers.map(l => nb.comp({ block: nb.str(l.b), height: nb.int(l.h) }))), structure_overrides: nb.list('string', []) }) });
+    const level = nb.comp({ Data: nb.comp({
+      DataVersion: nb.int(DV), version: nb.int(19133), Version: nb.comp({ Id: nb.int(DV), Name: nb.str('1.20.5'), Series: nb.str('main'), Snapshot: nb.byte(0) }),
+      LevelName: nb.str(name), GameType: nb.int(1), allowCommands: nb.byte(1), hardcore: nb.byte(0), Difficulty: nb.byte(0), initialized: nb.byte(1),
+      SpawnX: nb.int(spawn[0]), SpawnY: nb.int(spawn[1]), SpawnZ: nb.int(spawn[2]), SpawnAngle: nb.float(0), DayTime: nb.long(6000), Time: nb.long(6000), LastPlayed: nb.long(Date.now()),
+      GameRules: nb.comp({ doDaylightCycle: nb.str('false'), doMobSpawning: nb.str('false'), doWeatherCycle: nb.str('false'), keepInventory: nb.str('true'), doFireTick: nb.str('false'), mobGriefing: nb.str('false') }),
+      WorldGenSettings: nb.comp({ seed: nb.long(0), generate_features: nb.byte(0), bonus_chest: nb.byte(0), dimensions: nb.comp({
+        'minecraft:overworld': nb.comp({ type: nb.str('minecraft:overworld'), generator: gen }),
+        'minecraft:the_nether': nb.comp({ type: nb.str('minecraft:the_nether'), generator: nb.comp({ type: nb.str('minecraft:noise'), settings: nb.str('minecraft:nether'), biome_source: nb.comp({ type: nb.str('minecraft:multi_noise'), preset: nb.str('minecraft:nether') }) }) }),
+        'minecraft:the_end': nb.comp({ type: nb.str('minecraft:the_end'), generator: nb.comp({ type: nb.str('minecraft:noise'), settings: nb.str('minecraft:end'), biome_source: nb.comp({ type: nb.str('minecraft:the_end') }) }) }),
+      }) }),
+      DataPacks: nb.comp({ Enabled: nb.list('string', [nb.str('vanilla')]), Disabled: nb.list('string', []) }), WasModded: nb.byte(0),
+      BorderCenterX: nb.double(S / 2), BorderCenterZ: nb.double(S / 2), BorderSize: nb.double(60000000),
+    }) });
+    files['level.dat'] = opts.gzip(nbtRoot('', level));
+    files['townbuilder.json'] = new TextEncoder().encode(JSON.stringify(meta));
   }
-  // ---------- level.dat
-  const flatLayers = great ? [{ b: 'minecraft:bedrock', h: 1 }, { b: 'minecraft:sand', h: 103 }, { b: 'minecraft:water', h: 23 }] : [{ b: 'minecraft:bedrock', h: 1 }, { b: 'minecraft:stone', h: 120 }, { b: 'minecraft:dirt', h: 5 }, { b: 'minecraft:grass_block', h: 1 }];
-  const gen = nb.comp({ type: nb.str('minecraft:flat'), settings: nb.comp({ biome: nb.str('minecraft:plains'), features: nb.byte(0), lakes: nb.byte(0), layers: nb.list('compound', flatLayers.map(l => nb.comp({ block: nb.str(l.b), height: nb.int(l.h) }))), structure_overrides: nb.list('string', []) }) });
-  const level = nb.comp({ Data: nb.comp({
-    DataVersion: nb.int(DV), version: nb.int(19133), Version: nb.comp({ Id: nb.int(DV), Name: nb.str('1.20.5'), Series: nb.str('main'), Snapshot: nb.byte(0) }),
-    LevelName: nb.str(name), GameType: nb.int(1), allowCommands: nb.byte(1), hardcore: nb.byte(0), Difficulty: nb.byte(0), initialized: nb.byte(1),
-    SpawnX: nb.int(spawn[0]), SpawnY: nb.int(spawn[1]), SpawnZ: nb.int(spawn[2]), SpawnAngle: nb.float(0), DayTime: nb.long(6000), Time: nb.long(6000), LastPlayed: nb.long(Date.now()),
-    GameRules: nb.comp({ doDaylightCycle: nb.str('false'), doMobSpawning: nb.str('false'), doWeatherCycle: nb.str('false'), keepInventory: nb.str('true'), doFireTick: nb.str('false'), mobGriefing: nb.str('false') }),
-    WorldGenSettings: nb.comp({ seed: nb.long(0), generate_features: nb.byte(0), bonus_chest: nb.byte(0), dimensions: nb.comp({
-      'minecraft:overworld': nb.comp({ type: nb.str('minecraft:overworld'), generator: gen }),
-      'minecraft:the_nether': nb.comp({ type: nb.str('minecraft:the_nether'), generator: nb.comp({ type: nb.str('minecraft:noise'), settings: nb.str('minecraft:nether'), biome_source: nb.comp({ type: nb.str('minecraft:multi_noise'), preset: nb.str('minecraft:nether') }) }) }),
-      'minecraft:the_end': nb.comp({ type: nb.str('minecraft:the_end'), generator: nb.comp({ type: nb.str('minecraft:noise'), settings: nb.str('minecraft:end'), biome_source: nb.comp({ type: nb.str('minecraft:the_end') }) }) }),
-    }) }),
-    DataPacks: nb.comp({ Enabled: nb.list('string', [nb.str('vanilla')]), Disabled: nb.list('string', []) }), WasModded: nb.byte(0),
-    BorderCenterX: nb.double(S / 2), BorderCenterZ: nb.double(S / 2), BorderSize: nb.double(60000000),
-  }) });
-  files['level.dat'] = opts.gzip(nbtRoot('', level));
-  const meta = { name, size: S, spawn, tour, greatLake: great ? great.name : null, refElev: ref, vscale: vs, seaY: SEA, counts: { buildings: nB, trees: nT, signs: nS }, area: { lat: area.lat, lon: area.lon, size: S, zone: area.zone, E0: area.E0, N1: area.N1 } };
   return { files, meta, preview: { w: pw, h: pw, rgba: prev, scale: PV } };
 }
+
+// ---------------------------------------------------------------- Bedrock writer helpers
+// Block names/states match what Chunker 1.21 writes for Bedrock 1.21.0 (block version 18153472).
+const BV = 18153472;
+function bedrockOf(st) {
+  const n = st.name.slice(10), p = st.props || {};
+  const DOOR_DIR = { east: 0, south: 1, west: 2, north: 3 };
+  const map = {
+    air: ['air', {}], bedrock: ['bedrock', { infiniburn_bit: ['b', 0] }], stone: ['stone', {}], dirt: ['dirt', { dirt_type: ['s', 'normal'] }], coarse_dirt: ['dirt', { dirt_type: ['s', 'coarse'] }],
+    sand: ['sand', { sand_type: ['s', 'normal'] }], gravel: ['gravel', {}], water: ['water', { liquid_depth: ['i', 0] }], clay: ['clay', {}],
+    grass_block: ['grass_block', {}], dirt_path: ['grass_path', {}], bricks: ['brick_block', {}], stone_bricks: ['stonebrick', { stone_brick_type: ['s', 'default'] }],
+    sandstone: ['sandstone', { sand_stone_type: ['s', 'default'] }], smooth_sandstone: ['sandstone', { sand_stone_type: ['s', 'smooth'] }],
+    quartz_block: ['quartz_block', { chisel_type: ['s', 'default'], pillar_axis: ['s', 'y'] }],
+    spruce_slab: ['spruce_slab', { 'minecraft:vertical_half': ['s', 'bottom'] }],
+    stone_brick_wall: ['cobblestone_wall', { wall_block_type: ['s', 'stone_brick'], wall_connection_type_east: ['s', 'none'], wall_connection_type_north: ['s', 'none'], wall_connection_type_south: ['s', 'none'], wall_connection_type_west: ['s', 'none'], wall_post_bit: ['b', 1] }],
+  };
+  if (map[n]) return map[n];
+  if (/_log$/.test(n)) return [n, { pillar_axis: ['s', p.axis || 'y'] }];
+  if (/_leaves$/.test(n)) return [n, { persistent_bit: ['b', 1], update_bit: ['b', 0] }];
+  if (n === 'oak_door') return ['wooden_door', { direction: ['i', DOOR_DIR[p.facing] || 0], door_hinge_bit: ['b', 0], open_bit: ['b', 0], upper_block_bit: ['b', p.half === 'upper' ? 1 : 0] }];
+  if (n === 'oak_sign') return ['standing_sign', { ground_sign_direction: ['i', +p.rotation || 0] }];
+  return [n, {}]; // concrete, terracotta, planks, glass, deepslate_tiles, polished_andesite, smooth_stone… share names
+}
+// little-endian NBT writer (Bedrock)
+class LEBuf {
+  constructor() { this.b = new Uint8Array(256); this.p = 0; this.v = new DataView(this.b.buffer); }
+  need(n) { if (this.p + n > this.b.length) { let m = this.b.length * 2; while (m < this.p + n) m *= 2; const nb2 = new Uint8Array(m); nb2.set(this.b); this.b = nb2; this.v = new DataView(nb2.buffer); } }
+  u8(x) { this.need(1); this.b[this.p++] = x & 255; } i16(x) { this.need(2); this.v.setInt16(this.p, x, true); this.p += 2; } i32(x) { this.need(4); this.v.setInt32(this.p, x, true); this.p += 4; }
+  str(s) { const e = new TextEncoder().encode(s); this.need(2 + e.length); this.v.setUint16(this.p, e.length, true); this.p += 2; this.b.set(e, this.p); this.p += e.length; }
+  bytes(u) { this.need(u.length); this.b.set(u, this.p); this.p += u.length; }
+  out() { return this.b.slice(0, this.p); }
+}
+const STATE_LE = new Map();
+function bedrockStateBytes(si) {
+  let r = STATE_LE.get(si); if (r) return r;
+  const [name, states] = bedrockOf(STATES[si]); const w = new LEBuf();
+  w.u8(10); w.str(''); w.u8(8); w.str('name'); w.str('minecraft:' + name);
+  w.u8(10); w.str('states');
+  for (const k of Object.keys(states).sort()) { const [t, v] = states[k]; if (t === 'b') { w.u8(1); w.str(k); w.u8(v); } else if (t === 'i') { w.u8(3); w.str(k); w.i32(v); } else { w.u8(8); w.str(k); w.str(v); } }
+  w.u8(0); w.u8(3); w.str('version'); w.i32(BV); w.u8(0);
+  r = w.out(); STATE_LE.set(si, r); return r;
+}
+const BITS = [1, 2, 3, 4, 5, 6, 8, 16];
+function encodeSubchunk(sy, a) {
+  // Java section order is y,z,x; Bedrock wants x,z,y
+  let pal = [], idx = new Uint16Array(4096);
+  if (a === 'stone') pal = [STATE_IDX.get('stone')];
+  else {
+    const map = new Map();
+    for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) for (let y = 0; y < 16; y++) {
+      const s = a[(y * 16 + z) * 16 + x]; let j = map.get(s); if (j === undefined) { j = pal.length; pal.push(s); map.set(s, j); } idx[(x << 8) | (z << 4) | y] = j;
+    }
+    if (pal.length === 1 && STATES[pal[0]].name === 'minecraft:air') return null;
+  }
+  const need = Math.ceil(Math.log2(Math.max(2, pal.length))); const bits = BITS.find(b => b >= need);
+  const per = Math.floor(32 / bits), words = Math.ceil(4096 / per), wa = new Uint32Array(words);
+  for (let i = 0; i < 4096; i++) wa[(i / per) | 0] |= idx[i] << ((i % per) * bits);
+  const w = new LEBuf(); w.u8(9); w.u8(1); w.u8(sy & 255); w.u8(bits << 1);
+  w.need(words * 4); for (let i = 0; i < words; i++) { w.v.setUint32(w.p, wa[i] >>> 0, true); w.p += 4; }
+  w.i32(pal.length); for (const s of pal) w.bytes(bedrockStateBytes(s));
+  return w.out();
+}
+function bedrockSigns(ents) {
+  if (!ents.length) return new Uint8Array(0);
+  const w = new LEBuf();
+  for (const e of ents) {
+    const text = (e.lines || ['', '', '', '']).join('\n') + '\n';
+    const side = t => { w.u8(8); w.str('Text'); w.str(t); w.u8(1); w.str('IgnoreLighting'); w.u8(0); w.u8(3); w.str('SignTextColor'); w.i32(-16777216); w.u8(0); };
+    w.u8(10); w.str(''); w.u8(8); w.str('id'); w.str('Sign');
+    w.u8(3); w.str('x'); w.i32(e.x); w.u8(3); w.str('y'); w.i32(e.y); w.u8(3); w.str('z'); w.i32(e.z);
+    w.u8(1); w.str('isMovable'); w.u8(0); w.u8(1); w.str('IsWaxed'); w.u8(0);
+    w.u8(10); w.str('FrontText'); side(text); w.u8(10); w.str('BackText'); side('\n\n\n\n'); w.u8(0);
+  }
+  return w.out();
+}
+// Data3D: zero heightmap (the game recalculates it) + 24 subchunks of "plains" biome, exactly as Chunker writes
+const DATA3D = (() => { const w = new LEBuf(); w.bytes(new Uint8Array(512)); for (let i = 0; i < 24; i++) { w.u8(3); w.bytes(new Uint8Array(512)); w.i32(1); w.i32(1); } return w.out(); })();
+function cmpBytes(a, b) { const n = Math.min(a.length, b.length); for (let i = 0; i < n; i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; }
+function b64bytes(s) { if (typeof atob === 'function') return Uint8Array.from(atob(s), c => c.charCodeAt(0)); return new Uint8Array(Buffer.from(s, 'base64')); }
+// CRC32C (Castagnoli), masked as LevelDB expects
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0x82F63B78 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32c(parts) { let c = 0xFFFFFFFF; for (const u of parts) for (let i = 0; i < u.length; i++) c = CRC_T[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function maskCrc(c) { return ((((c >>> 15) | (c << 17)) >>> 0) + 0xa282ead8) >>> 0; }
+function putVarint(arr, v) { v = Number(v); while (v >= 128) { arr.push((v % 128) | 128); v = Math.floor(v / 128); } arr.push(v); }
+// LevelDB table (.ldb) writer: prefix-compressed blocks, restart every 16 keys, raw-deflate compression (type 4)
+class SSTWriter {
+  constructor(deflateRaw) { this.deflate = deflateRaw; this.parts = []; this.off = 0; this.index = []; this.seq = 0; this.reset(); this.smallest = null; this.last = null; }
+  reset() { this.buf = []; this.blen = 0; this.restarts = [0]; this.n = 0; this.prev = new Uint8Array(0); }
+  add(userKey, value) {
+    const ik = new Uint8Array(userKey.length + 8); ik.set(userKey); this.seq++;
+    let t = this.seq * 256 + 1; for (let i = 0; i < 8; i++) { ik[userKey.length + i] = t % 256; t = Math.floor(t / 256); }
+    if (!this.smallest) this.smallest = ik;
+    let shared = 0;
+    if (this.n % 16 === 0) { if (this.n) this.restarts.push(this.blen); }
+    else { const m = Math.min(this.prev.length, ik.length); while (shared < m && this.prev[shared] === ik[shared]) shared++; }
+    const h = []; putVarint(h, shared); putVarint(h, ik.length - shared); putVarint(h, value.length);
+    const hb = Uint8Array.from(h); const kb = ik.subarray(shared);
+    this.buf.push(hb, kb, value); this.blen += hb.length + kb.length + value.length; this.n++; this.prev = ik; this.last = ik;
+    if (this.blen >= 131072) this.flush();
+  }
+  blockBytes(chunks, restarts, len) {
+    const out = new Uint8Array(len + restarts.length * 4 + 4); let o = 0;
+    for (const c of chunks) { out.set(c, o); o += c.length; }
+    const dv = new DataView(out.buffer); for (const r of restarts) { dv.setUint32(o, r, true); o += 4; } dv.setUint32(o, restarts.length, true);
+    return out;
+  }
+  writeBlock(raw, compress) {
+    let data = raw, type = 0;
+    if (compress) { const c = this.deflate(raw); if (c.length < raw.length) { data = c; type = 4; } }
+    const trailer = new Uint8Array(5); trailer[0] = type; new DataView(trailer.buffer).setUint32(1, maskCrc(crc32c([data, Uint8Array.of(type)])), true);
+    const handle = [this.off, data.length];
+    this.parts.push(data, trailer); this.off += data.length + 5;
+    return handle;
+  }
+  flush() {
+    if (!this.n) return;
+    const raw = this.blockBytes(this.buf, this.restarts, this.blen);
+    const h = this.writeBlock(raw, true); this.index.push([this.last, h]); this.reset();
+  }
+  finish() {
+    this.flush();
+    const meta = this.writeBlock(this.blockBytes([], [0], 0), false);
+    // index block: key = last key of each data block, value = block handle
+    const chunks = []; let len = 0; const restarts = []; let prev = new Uint8Array(0);
+    this.index.forEach(([k, [o, s]], i) => {
+      restarts.push(len); const v = []; putVarint(v, o); putVarint(v, s); const h = []; putVarint(h, 0); putVarint(h, k.length); putVarint(h, v.length);
+      const a = Uint8Array.from(h), vb = Uint8Array.from(v); chunks.push(a, k, vb); len += a.length + k.length + vb.length; prev = k;
+    });
+    const idx = this.writeBlock(this.blockBytes(chunks, restarts.length ? restarts : [0], len), true);
+    const f = []; putVarint(f, meta[0]); putVarint(f, meta[1]); putVarint(f, idx[0]); putVarint(f, idx[1]);
+    const footer = new Uint8Array(48); footer.set(f); footer.set([0x57, 0xfb, 0x80, 0x8b, 0x24, 0x75, 0x47, 0xdb], 40);
+    this.parts.push(footer); this.off += 48;
+    const ldb = new Uint8Array(this.off); let o = 0; for (const p of this.parts) { ldb.set(p, o); o += p.length; }
+    return { ldb, smallest: this.smallest, largest: this.last, lastSeq: this.seq };
+  }
+}
+function manifest(fileSize, smallest, largest, lastSeq) {
+  const e = []; const str = s => { const b = new TextEncoder().encode(s); putVarint(e, b.length); for (const x of b) e.push(x); };
+  const bytes = u => { putVarint(e, u.length); for (const x of u) e.push(x); };
+  putVarint(e, 1); str('leveldb.BytewiseComparator');
+  putVarint(e, 2); putVarint(e, 4); putVarint(e, 9); putVarint(e, 0); putVarint(e, 3); putVarint(e, 6); putVarint(e, 4); putVarint(e, lastSeq);
+  putVarint(e, 7); putVarint(e, 0); putVarint(e, 5); putVarint(e, fileSize); bytes(smallest); bytes(largest);
+  const payload = Uint8Array.from(e); const out = new Uint8Array(7 + payload.length); const dv = new DataView(out.buffer);
+  dv.setUint32(0, maskCrc(crc32c([Uint8Array.of(1), payload])), true); dv.setUint16(4, payload.length, true); out[6] = 1; out.set(payload, 7);
+  return out;
+}
+const LEVEL_TEMPLATE = 'CgAAAC4HAAAKAAABEQBib251c0NoZXN0RW5hYmxlZAABEQBib251c0NoZXN0U3Bhd25lZAABEgBDZW50ZXJNYXBzVG9PcmlnaW4AARIAY29tbWFuZGJsb2Nrb3V0cHV0AQEUAGNvbW1hbmRibG9ja3NlbmFibGVkAQEPAGNvbW1hbmRzRW5hYmxlZAEBHgBDb25maXJtZWRQbGF0Zm9ybUxvY2tlZENvbnRlbnQAAwoARGlmZmljdWx0eQAAAAABDwBkb2RheWxpZ2h0Y3ljbGUAAQ0AZG9lbnRpdHlkcm9wcwEBCgBkb2ZpcmV0aWNrAAESAGRvaW1tZWRpYXRlcmVzcGF3bgABCgBkb2luc29tbmlhAQEJAGRvbW9ibG9vdAEBDQBkb21vYnNwYXduaW5nAAELAGRvdGlsZWRyb3BzAQEOAGRvd2VhdGhlcmN5Y2xlAAEOAGRyb3duaW5nZGFtYWdlAQEYAGVkdWNhdGlvbkZlYXR1cmVzRW5hYmxlZAABCABlZHVMZXZlbAABFABleHBlcmltZW50YWxnYW1lcGxheQADDABXb3JsZFZlcnNpb24BAAAAAQoAZmFsbGRhbWFnZQEBCgBmaXJlZGFtYWdlAQENAEZvcmNlR2FtZVR5cGUAAxQAZnVuY3Rpb25jb21tYW5kbGltaXQQJwAAAwgAR2FtZVR5cGUBAAAAAwkAR2VuZXJhdG9yAgAAAAgPAEZsYXRXb3JsZExheWVyc5sAeyAiYmlvbWVfaWQiIDogMSwgImJsb2NrX2xheWVycyIgOiBbeyJibG9ja19kYXRhIiA6IDAsICJibG9ja19uYW1lIiA6ICJtaW5lY3JhZnQ6YWlyIiwgImNvdW50IiA6IDEgfV0sICJlbmNvZGluZ192ZXJzaW9uIiA6IDQsICAic3RydWN0dXJlX29wdGlvbnMiIDogbnVsbH0BFwBoYXNCZWVuTG9hZGVkSW5DcmVhdGl2ZQEBFQBoYXNMb2NrZWRCZWhhdmlvclBhY2sAARUAaGFzTG9ja2VkUmVzb3VyY2VQYWNrAAEOAGltbXV0YWJsZVdvcmxkAAEUAGlzRnJvbUxvY2tlZFRlbXBsYXRlAAETAGlzRnJvbVdvcmxkVGVtcGxhdGUAARsAaXNXb3JsZFRlbXBsYXRlT3B0aW9uTG9ja2VkAAENAGtlZXBpbnZlbnRvcnkBAQwATEFOQnJvYWRjYXN0AQESAExBTkJyb2FkY2FzdEludGVudAEICQBMZXZlbE5hbWUQAFNvdXRoIEhhdmVuIFRlc3QFDgBsaWdodG5pbmdMZXZlbAAAAAADDQBsaWdodG5pbmdUaW1lAHcBAAMTAExpbWl0ZWRXb3JsZE9yaWdpblgAAAAAAxMATGltaXRlZFdvcmxkT3JpZ2luWf9/AAADEwBMaW1pdGVkV29ybGRPcmlnaW5aAAAAAAELAG1vYmdyaWVmaW5nAAEPAE11bHRpcGxheWVyR2FtZQEBFQBNdWx0aXBsYXllckdhbWVJbnRlbnQBARMAbmF0dXJhbHJlZ2VuZXJhdGlvbgEDCwBOZXRoZXJTY2FsZQgAAAADFgBwbGF5ZXJQZXJtaXNzaW9uc0xldmVsAgAAAAMQAHBlcm1pc3Npb25zTGV2ZWwCAAAABQkAcmFpbkxldmVsAAAAAAMIAHJhaW5UaW1lgLsAAAQKAFJhbmRvbVNlZWQAAAAAAAAAAAMPAHJhbmRvbXRpY2tzcGVlZAEAAAABEwBzZW5kY29tbWFuZGZlZWRiYWNrAQMUAHNlcnZlckNodW5rVGlja1JhbmdlCgAAAAEPAHNob3djb29yZGluYXRlcwABEQBzaG93ZGVhdGhtZXNzYWdlcwEBCQBzcGF3bk1vYnMBAwYAU3Bhd25YcgEAAAMGAFNwYXduWUEAAAADBgBTcGF3blrjBAAAARMAc3RhcnRXaXRoTWFwRW5hYmxlZAABFAB0ZXh0dXJlUGFja3NSZXF1aXJlZAAEBABUaW1lcBcAAAAAAAABCwB0bnRleHBsb2RlcwEBEwB1c2VNc2FHYW1lcnRhZ3NPbmx5AAQPAHdvcmxkU3RhcnRDb3VudP7///8AAAAAAxIAWEJMQnJvYWRjYXN0SW50ZW50AwAAAAMLAHNwYXducmFkaXVzCgAAAAMVAG1heGNvbW1hbmRjaGFpbmxlbmd0aP//AAABCgBJc0hhcmRjb3JlAAMOAFN0b3JhZ2VWZXJzaW9uCgAAAAMOAE5ldHdvcmtWZXJzaW9urQIAAAQKAExhc3RQbGF5ZWTtuglrAAAAAAkeAE1pbmltdW1Db21wYXRpYmxlQ2xpZW50VmVyc2lvbgMFAAAAAQAAABUAAAAAAAAAAAAAAAAAAAAJFQBsYXN0T3BlbmVkV2l0aFZlcnNpb24DBQAAAAEAAAAVAAAAAAAAAAAAAAAAAAAAAA==';
 function treeTemplates() {
   const out = [[], [], []];
   const add = (arr, list) => arr.push(Int32Array.from(list.flat()));

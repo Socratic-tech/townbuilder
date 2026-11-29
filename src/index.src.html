@@ -70,6 +70,8 @@ textarea{min-height:84px;resize:vertical}
 .result{display:none;margin-top:14px;gap:14px;align-items:flex-start}
 .result.on{display:flex;flex-wrap:wrap}
 .result canvas{width:220px;height:220px;image-rendering:pixelated;border:1px solid var(--line);border-radius:4px;background:var(--lake-soft)}
+details.adv{margin-top:14px;font-size:15px;color:var(--muted)}
+details.adv summary{cursor:pointer}
 .drop{border:2px dashed var(--line);border-radius:var(--radius);padding:18px;text-align:center;color:var(--muted);background:var(--panel);cursor:pointer}
 .drop.over{border-color:var(--lake);color:var(--ink)}
 .howto{margin:8px 0 0;padding-left:20px}
@@ -100,7 +102,7 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
   </div>
   <main class="side">
     <h1 class="brand">Town<span>Builder</span></h1>
-    <p class="lede">Make a Minecraft Education world of a real place: true-to-life hills, rivers and Great Lakes depths, real streets and buildings, and an optional guided tour for students. Every block is one meter.</p>
+    <p class="lede">Make a Minecraft Education world of a real place: true-to-life hills, rivers and Great Lakes depths, real streets, buildings at their measured heights, and an optional guided tour for students. Every block is one meter, and the download opens straight in Minecraft Education.</p>
     <ol class="steps">
       <li>
         <h2>Choose your area</h2>
@@ -121,6 +123,7 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
           <label><input type="checkbox" id="fBuildings" checked> Buildings (with doors and windows)</label>
           <label><input type="checkbox" id="fTrees" checked> Trees from tree-canopy data</label>
           <label><input type="checkbox" id="fSigns" checked> Street-name signs at corners</label>
+          <label><input type="checkbox" id="fHeights" checked> Real building heights from lidar</label>
         </div>
         <label for="vscale">Hills</label>
         <select id="vscale"><option value="1">True height (1 block = 1 m)</option><option value="1.5">1.5× taller, easier to see</option><option value="2">2× taller</option></select>
@@ -132,8 +135,8 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
         <ul class="stops" id="stops"></ul>
       </li>
       <li>
-        <h2>Build the world</h2>
-        <p class="step-note">Building runs on this computer. Keep this tab open until the download starts.</p>
+        <h2>Build and download</h2>
+        <p class="step-note">Building runs on this computer and takes a minute or two. Keep this tab open until the download starts.</p>
         <button class="btn" type="button" id="build">Build world</button>
         <div class="progress" aria-hidden="true"><i id="bar"></i></div>
         <ul class="log" id="log" aria-live="polite"></ul>
@@ -141,26 +144,14 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
           <canvas id="preview" width="256" height="256" aria-label="Top-down preview of the built world"></canvas>
           <div>
             <p id="summary" style="margin:0 0 10px"></p>
-            <button class="btn lake" type="button" id="dlJava">Download Java world (.zip)</button>
+            <button class="btn lake" type="button" id="dlWorld">Download world</button>
+            <p class="step-note" id="openHow" style="margin-top:10px">Double-click the .mcworld file to open it in Minecraft Education (or choose Play → Import). Guides, coordinates, daytime and no mobs are already set up.</p>
           </div>
         </div>
-      </li>
-      <li>
-        <h2>Convert it with Chunker</h2>
-        <p class="step-note">Minecraft Education uses the Bedrock format. Chunker is a free converter that runs on your computer.</p>
-        <ol class="howto">
-          <li>Download Chunker from <a href="https://www.chunker.app/" target="_blank" rel="noopener">chunker.app</a> (Mac or Windows).</li>
-          <li>Drag the <b>.zip</b> from step 4 into Chunker.</li>
-          <li>Choose <b>Bedrock</b> as the output and pick the version that matches your Minecraft Education (1.21 works for current versions).</li>
-          <li>Click <b>Convert</b>, then save the <b>.mcworld</b> file.</li>
-        </ol>
-      </li>
-      <li>
-        <h2>Finish for the classroom</h2>
-        <p class="step-note">Drop the .mcworld from Chunker here. This adds the tour guides, turns on coordinates, turns off mobs and night, and names the world. Then double-click the new file to open it in Minecraft Education.</p>
-        <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose the .mcworld file from Chunker">Drop the .mcworld here, or click to choose it</div>
-        <input type="file" id="mcw" accept=".mcworld,.zip" hidden>
-        <ul class="log" id="flog" aria-live="polite"></ul>
+        <details class="adv">
+          <summary>Advanced: Java Edition</summary>
+          <label style="font-weight:400;display:flex;gap:8px;align-items:center"><input type="checkbox" id="fJava"> Download a Java Edition world (.zip) instead of a .mcworld</label>
+        </details>
       </li>
     </ol>
     <footer>
@@ -312,12 +303,88 @@ async function fetchCanopy(area) {
     grid[i] = Math.max(0, Math.min(100, q)); }
   return { grid, w, h: w, cell };
 }
+
+// Building heights: USGS 3DEP lidar point clouds (Entwine/EPT on AWS), decoded with laz-perf.
+const EPT_INDEX = 'https://usgs.entwine.io/boundaries/resources.geojson';
+const LAZ_BASE = 'https://cdn.jsdelivr.net/npm/laz-perf@0.0.6/lib/worker/';
+let lazPerf = null;
+async function fetchLidar(area, report) {
+  const idx = await retry(async () => (await fetch(EPT_INDEX)).json(), 2, 'Lidar index');
+  const pt = [area.lon, area.lat];
+  const inPoly = (ring, [x, y]) => { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
+  const hits = idx.features.filter(f => { const g = f.geometry; if (!g) return false; const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates; return polys.some(p => inPoly(p[0], pt)); });
+  if (!hits.length) throw new Error('no lidar survey covers this spot');
+  const year = f => { const m = (f.properties.name || '').match(/(19|20)\d\d/g); return m ? Math.max(...m.map(Number)) : 0; };
+  hits.sort((a, b) => year(b) - year(a));
+  const base = hits[0].properties.url.replace(/ept\.json$/, '');
+  const ept = await retry(async () => (await fetch(base + 'ept.json')).json(), 3, 'Lidar metadata');
+  if (!ept.srs || String(ept.srs.horizontal) !== '3857') throw new Error('unsupported lidar projection');
+  const [bx0, by0, , bx1] = ept.bounds, W = bx1 - bx0;
+  const R = 6378137, merc = (la, lo) => [lo * Math.PI / 180 * R, Math.log(Math.tan(Math.PI / 4 + la * Math.PI / 360)) * R];
+  // affine fit: web mercator -> block coords (exact at corners, sub-meter inside a few km)
+  const S = area.size, P = [[0, 0], [S, 0], [0, S], [S, S], [S / 2, S / 2]].map(([x, z]) => { const [la, lo] = C.toLatLon(area, x, z); return [merc(la, lo), [x, z]]; });
+  const solve = k => { // least squares x = a*mx + b*my + c
+    let A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], v = [0, 0, 0];
+    for (const [[mx, my], t] of P) { const r = [mx - P[4][0][0], my - P[4][0][1], 1]; for (let i = 0; i < 3; i++) { v[i] += r[i] * t[k]; for (let j = 0; j < 3; j++) A[i][j] += r[i] * r[j]; } }
+    for (let i = 0; i < 3; i++) { let m = i; for (let r2 = i + 1; r2 < 3; r2++) if (Math.abs(A[r2][i]) > Math.abs(A[m][i])) m = r2; [A[i], A[m]] = [A[m], A[i]]; [v[i], v[m]] = [v[m], v[i]]; for (let r2 = 0; r2 < 3; r2++) if (r2 !== i) { const f = A[r2][i] / A[i][i]; for (let j = 0; j < 3; j++) A[r2][j] -= f * A[i][j]; v[r2] -= f * v[i]; } }
+    return [v[0] / A[0][0], v[1] / A[1][1], v[2] / A[2][2]];
+  };
+  const ax = solve(0), az = solve(1), mx0 = P[4][0][0], my0 = P[4][0][1];
+  const mxs = P.map(p => p[0][0]), mys = P.map(p => p[0][1]);
+  const qx0 = Math.min(...mxs), qx1 = Math.max(...mxs), qy0 = Math.min(...mys), qy1 = Math.max(...mys);
+  const dmax = Math.max(0, Math.ceil(Math.log2(W / (S <= 2048 ? 560 : 1100))));
+  // walk the hierarchy, collecting nodes that overlap the area
+  const nodes = []; const pages = new Map();
+  const page = async key => { if (!pages.has(key)) pages.set(key, retry(async () => (await fetch(base + 'ept-hierarchy/' + key + '.json')).json(), 3, 'Lidar hierarchy')); return pages.get(key); };
+  let H = await page('0-0-0-0');
+  const walk = async (d, X, Y, Z) => {
+    const key = `${d}-${X}-${Y}-${Z}`; let c = H[key];
+    if (c === -1) { Object.assign(H, await page(key)); c = H[key]; }
+    if (!c) return;
+    const cw = W / 2 ** d, nx0 = bx0 + X * cw, ny0 = by0 + Y * cw;
+    if (nx0 > qx1 || nx0 + cw < qx0 || ny0 > qy1 || ny0 + cw < qy0) return;
+    nodes.push([key, c]);
+    if (d >= dmax) return;
+    const kids = []; for (const dx of [0, 1]) for (const dy of [0, 1]) for (const dz of [0, 1]) kids.push(walk(d + 1, 2 * X + dx, 2 * Y + dy, 2 * Z + dz));
+    await Promise.all(kids);
+  };
+  await walk(0, 0, 0, 0);
+  const total = nodes.reduce((a, n) => a + n[1], 0);
+  if (!lazPerf) { importScripts(LAZ_BASE + 'laz-perf.js'); lazPerf = await createLazPerf({ locateFile: f => LAZ_BASE + f }); }
+  const L = lazPerf;
+  const keep = Math.min(1, 7e6 / Math.max(1, total)); // cap memory
+  let xs = new Float32Array(1 << 20), zs = new Float32Array(1 << 20), es = new Float32Array(1 << 20), n = 0;
+  const gx = [], gz = [], ge = [];
+  const grow = () => { const m = xs.length * 2; const a = new Float32Array(m), b = new Float32Array(m), c = new Float32Array(m); a.set(xs); b.set(zs); c.set(es); xs = a; zs = b; es = c; };
+  let done = 0;
+  await pool(nodes, 6, async ([key]) => {
+    const buf = new Uint8Array(await retry(async () => { const r = await fetch(base + 'ept-data/' + key + '.laz'); if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }, 3, 'Lidar tile'));
+    const hv = new DataView(buf.buffer); const sx = hv.getFloat64(131, true), sy = hv.getFloat64(139, true), sz = hv.getFloat64(147, true), ox = hv.getFloat64(155, true), oy = hv.getFloat64(163, true), oz = hv.getFloat64(171, true);
+    const ptr = L._malloc(buf.length); L.HEAPU8.set(buf, ptr); const zr = new L.LASZip(); zr.open(ptr, buf.length);
+    const cnt = zr.getCount(), len = zr.getPointLength(), fmt = zr.getPointFormat(), pp = L._malloc(len);
+    for (let i = 0; i < cnt; i++) {
+      zr.getPoint(pp); const v = new DataView(L.HEAPU8.buffer, pp, len);
+      const cls = fmt >= 6 ? v.getUint8(16) : (v.getUint8(15) & 31);
+      if (cls === 7 || cls === 18 || cls === 9) continue; // noise, water
+      const mx = v.getInt32(0, true) * sx + ox, my = v.getInt32(4, true) * sy + oy; if (mx < qx0 || mx > qx1 || my < qy0 || my > qy1) continue;
+      const x = ax[0] * (mx - mx0) + ax[1] * (my - my0) + ax[2], z = az[0] * (mx - mx0) + az[1] * (my - my0) + az[2];
+      if (x < 0 || z < 0 || x >= S || z >= S) continue;
+      const e = v.getInt32(8, true) * sz + oz;
+      if (cls === 2) { if ((i & 15) === 0) { gx.push(x); gz.push(z); ge.push(e); } continue; }
+      if (keep < 1 && Math.random() > keep) continue;
+      if (n === xs.length) grow(); xs[n] = x; zs[n] = z; es[n] = e; n++;
+    }
+    zr.delete(); L._free(ptr); L._free(pp);
+    report(++done / nodes.length);
+  });
+  return { n, x: xs.subarray(0, n), z: zs.subarray(0, n), e: es.subarray(0, n), gn: gx.length, gx: Float32Array.from(gx), gz: Float32Array.from(gz), ge: Float32Array.from(ge), survey: hits[0].properties.name };
+}
 self.onmessage = async ev => {
-  const { lat, lon, size, name, features, vscale, tour, forceBackup } = ev.data; self.FORCE_BACKUP = !!forceBackup;
+  const { lat, lon, size, name, features, vscale, tour, forceBackup, format } = ev.data; self.FORCE_BACKUP = !!forceBackup;
   try {
     const area = C.makeArea(lat, lon, size);
     const lakes = C.nearGreatLake(lat, lon);
-    const P = { elev: 0, data: 0, gen: 0 }; const prog = () => post('progress', { f: P.elev * 0.35 + P.data * 0.15 + P.gen * 0.5 });
+    const P = { elev: 0, data: 0, gen: 0, lid: 0 }; const prog = () => post('progress', { f: P.elev * 0.3 + P.data * 0.1 + P.lid * 0.2 + P.gen * 0.4 });
     log('Downloading elevation (USGS lidar)…');
     const tasks = [fetchElevation(area, f => { P.elev = f; prog(); })];
     tasks.push(lakes.length ? fetchBathy(area, lakes[0]).then(b => { log(`Lake depths loaded (${lakes[0].name}).`); return b; }).catch(e => { log('Lake depths unavailable; using a modeled lake bottom.'); return null; }) : Promise.resolve(null));
@@ -325,16 +392,18 @@ self.onmessage = async ev => {
     tasks.push(needOSM ? (log('Downloading streets, water and buildings (OpenStreetMap)…'), fetchOSM(area).then(o => { log(`OpenStreetMap: ${o.length} features.`); P.data += 0.5; prog(); return o; }).catch(e => { log('OpenStreetMap unavailable: ' + e.message); return []; })) : Promise.resolve([]));
     tasks.push(features.buildings ? fetchFEMA(area).then(f => { log(`Building footprints: ${f.length}.`); P.data += 0.3; prog(); return f; }).catch(e => { log('Building footprints unavailable; using OpenStreetMap buildings only.'); return []; }) : Promise.resolve([]));
     tasks.push(features.trees ? fetchCanopy(area).then(c => { log('Tree canopy loaded.'); P.data += 0.2; prog(); return c; }).catch(e => { log('Tree canopy unavailable; placing yard trees instead.'); return null; }) : Promise.resolve(null));
-    const [elev, bathy, osm, fema, canopy] = await Promise.all(tasks);
+    tasks.push(features.buildings && features.heights !== false ? (log('Downloading lidar point clouds for building heights…'), fetchLidar(area, f => { P.lid = f; prog(); }).then(l => { log(`Lidar loaded (${l.survey}).`); return l; }).catch(e => { log('Lidar heights unavailable (' + e.message + '); estimating heights from building type.'); return null; })) : Promise.resolve(null));
+    const [elev, bathy, osm, fema, canopy, lidar] = await Promise.all(tasks);
     P.elev = 1; P.data = 1; prog();
     log('Building the world…');
-    const res = C.generateWorld({ area, elev, bathy, osm, fema, canopy, tour }, { name, features, vscale, seed: Math.floor(lat * 1e4) ^ Math.floor(lon * 1e4), zlib: b => fflate.zlibSync(b, { level: 5 }), gzip: b => fflate.gzipSync(b), progress: f => { P.gen = f; prog(); } }, log);
+    P.lid = 1; prog();
+    const res = C.generateWorld({ area, elev, bathy, osm, fema, canopy, tour, lidar }, { name, features, vscale, format: format === 'java' ? 'java' : 'bedrock', seed: Math.floor(lat * 1e4) ^ Math.floor(lon * 1e4), zlib: b => fflate.zlibSync(b, { level: 5 }), gzip: b => fflate.gzipSync(b), deflateRaw: b => fflate.deflateSync(b, { level: 6 }), progress: f => { P.gen = f; prog(); } }, log);
     log('Packing the download…');
     const folder = name.replace(/[^\w\- ]+/g, '').trim() || 'My Town'; const z = {};
-    for (const [p, d] of Object.entries(res.files)) z[folder + '/' + p] = [d, { level: 0 }];
-    z[folder + '/townbuilder.json'] = [fflate.strToU8(JSON.stringify(res.meta)), { level: 6 }];
+    if (format === 'java') { for (const [p, d] of Object.entries(res.files)) z[folder + '/' + p] = [d, { level: /\.mca$/.test(p) ? 0 : 6 }]; }
+    else { for (const [p, d] of Object.entries(res.files)) z[p] = [d, { level: /\.ldb$/.test(p) ? 0 : 6 }]; }
     const zip = fflate.zipSync(z);
-    post('done', { zip, meta: res.meta, preview: res.preview, folder }, );
+    post('done', { zip, meta: res.meta, preview: res.preview, folder, format: format === 'java' ? 'java' : 'bedrock' });
   } catch (e) { post('error', { m: e.message || String(e) }); }
 };
 </script>
@@ -383,7 +452,7 @@ $('#searchForm').addEventListener('submit', async e => {
 // ---------- options
 $('#wname').value = state.name; $('#wname').addEventListener('input', e => { state.name = e.target.value; save(); });
 document.querySelectorAll('#sizeSeg button').forEach(b => { b.setAttribute('aria-pressed', String(+b.dataset.s === state.size)); b.addEventListener('click', () => { state.size = +b.dataset.s; document.querySelectorAll('#sizeSeg button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); drawFrame(); }); });
-for (const [id, k] of [['#fRoads', 'roads'], ['#fBuildings', 'buildings'], ['#fTrees', 'trees'], ['#fSigns', 'signs']]) { const el = $(id); el.checked = state.features[k] !== false; el.addEventListener('change', () => { state.features[k] = el.checked; save(); }); }
+for (const [id, k] of [['#fRoads', 'roads'], ['#fBuildings', 'buildings'], ['#fTrees', 'trees'], ['#fSigns', 'signs'], ['#fHeights', 'heights']]) { const el = $(id); el.checked = state.features[k] !== false; el.addEventListener('change', () => { state.features[k] = el.checked; save(); }); }
 $('#vscale').value = state.vscale; $('#vscale').addEventListener('change', e => { state.vscale = e.target.value; save(); });
 // ---------- tour
 let tourMode = false; const pins = L.layerGroup().addTo(map);
@@ -423,7 +492,7 @@ function renderStops() {
 }
 // ---------- build
 const workerURL = URL.createObjectURL(new Blob([$('#core').textContent, '\n', $('#worker-src').textContent], { type: 'text/javascript' }));
-let lastZip = null, lastFolder = '';
+let lastZip = null, lastName = '';
 function addLog(ul, m, err) { const li = document.createElement('li'); li.textContent = m; if (err) li.className = 'err'; ul.appendChild(li); ul.scrollTop = ul.scrollHeight; }
 $('#build').addEventListener('click', () => {
   const bad = state.tour.findIndex(s => !inside(s.lat, s.lon));
@@ -440,48 +509,20 @@ $('#build').addEventListener('click', () => {
     if (d.type === 'error') { addLog($('#log'), d.m, true); $('#build').disabled = false; $('#build').textContent = 'Build world'; w.terminate(); }
     if (d.type === 'done') {
       w.terminate(); $('#bar').style.width = '100%';
-      lastZip = d.zip; lastFolder = d.folder; store.set('meta_' + d.meta.name, d.meta); store.set('lastMeta', d.meta.name);
+      lastName = d.folder + (d.format === 'java' ? ' (Java).zip' : '.mcworld'); lastZip = d.zip;
       const cv = $('#preview'); cv.width = d.preview.w; cv.height = d.preview.h; cv.getContext('2d').putImageData(new ImageData(d.preview.rgba, d.preview.w, d.preview.h), 0, 0);
       const c = d.meta.counts, mb = (d.zip.length / 1048576).toFixed(0);
-      $('#summary').textContent = `Built in ${Math.round((performance.now() - t0) / 1000)} s: ${c.buildings.toLocaleString()} buildings, ${c.trees.toLocaleString()} trees, ${c.signs} street signs${d.meta.tour.length ? ', ' + d.meta.tour.length + ' tour stops' : ''}${d.meta.greatLake ? ', ' + d.meta.greatLake + ' depths' : ''}. Download size ${mb} MB.`;
+      $('#summary').textContent = `Built in ${Math.round((performance.now() - t0) / 1000)} s: ${c.buildings.toLocaleString()} buildings${c.lidarHeights ? ' (' + c.lidarHeights.toLocaleString() + ' with measured heights)' : ''}, ${c.trees.toLocaleString()} trees, ${c.signs} street signs${d.meta.tour.length ? ', ' + d.meta.tour.length + ' tour stops' : ''}${d.meta.greatLake ? ', ' + d.meta.greatLake + ' depths' : ''}. ${mb} MB.`;
+      $('#dlWorld').textContent = d.format === 'java' ? 'Download Java world (.zip)' : 'Download world (.mcworld)';
+      $('#openHow').textContent = d.format === 'java' ? 'Unzip into your Java Edition saves folder.' : 'Double-click the .mcworld file to open it in Minecraft Education (or choose Play → Import). Guides, coordinates, daytime and no mobs are already set up.';
       $('#result').classList.add('on'); $('#build').disabled = false; $('#build').textContent = 'Build again';
-      download(new Blob([d.zip], { type: 'application/zip' }), lastFolder + ' (Java).zip');
+      download(new Blob([d.zip], { type: 'application/octet-stream' }), lastName);
     }
   };
-  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: state.features, vscale: +state.vscale, tour: state.tour, forceBackup: /[?&]backup=1/.test(location.search) });
+  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: state.features, vscale: +state.vscale, tour: state.tour, forceBackup: /[?&]backup=1/.test(location.search), format: $('#fJava').checked ? 'java' : 'bedrock' });
 });
-$('#dlJava').addEventListener('click', () => { if (lastZip) download(new Blob([lastZip], { type: 'application/zip' }), lastFolder + ' (Java).zip'); });
+$('#dlWorld').addEventListener('click', () => { if (lastZip) download(new Blob([lastZip], { type: 'application/octet-stream' }), lastName); });
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
-// ---------- finish
-const drop = $('#drop'), fileIn = $('#mcw');
-drop.addEventListener('click', () => fileIn.click()); drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileIn.click(); } });
-drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); }); drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) finish(e.dataTransfer.files[0]); });
-fileIn.addEventListener('change', () => { if (fileIn.files[0]) finish(fileIn.files[0]); });
-async function finish(file) {
-  const fl = $('#flog'); fl.innerHTML = '';
-  try {
-    addLog(fl, `Reading ${file.name}…`);
-    const files = fflate.unzipSync(new Uint8Array(await file.arrayBuffer()));
-    let prefix = ''; const lv = Object.keys(files).find(p => /(^|\/)level\.dat$/.test(p) && !/region\//.test(p));
-    if (!lv) throw new Error('That file has no level.dat. Choose the .mcworld that Chunker saved.');
-    prefix = lv.slice(0, -'level.dat'.length);
-    if (files[prefix + 'region/'] || Object.keys(files).some(p => p.startsWith(prefix + 'region/'))) throw new Error('That is the Java .zip from step 4. Convert it with Chunker first, then drop the .mcworld here.');
-    const metaName = store.get('lastMeta', null); let meta = metaName ? store.get('meta_' + metaName, null) : null;
-    if (files[prefix + 'townbuilder.json']) meta = JSON.parse(fflate.strFromU8(files[prefix + 'townbuilder.json']));
-    if (!meta) throw new Error('Build the world on this computer first (step 4) so the tour and settings can be added.');
-    files[prefix + 'level.dat'] = C.patchBedrockLevel(files[prefix + 'level.dat'], meta);
-    files[prefix + 'levelname.txt'] = fflate.strToU8(meta.name);
-    const pack = C.makeTourPack(meta, 7);
-    if (meta.tour && meta.tour.length) for (const [p, s] of Object.entries(pack)) files[prefix + p] = fflate.strToU8(s);
-    else { const keep = ['world_behavior_packs.json']; for (const [p, s] of Object.entries(pack)) if (p.includes('/functions/') || keep.includes(p) || p.endsWith('manifest.json')) files[prefix + p] = fflate.strToU8(s); }
-    const out = {}; for (const [p, d] of Object.entries(files)) out[p.slice(prefix.length)] = [d, { level: /\.(ldb|log)$|MANIFEST|CURRENT/.test(p) ? 0 : 6 }];
-    const zip = fflate.zipSync(out);
-    download(new Blob([zip], { type: 'application/octet-stream' }), meta.name.replace(/[^\w\- ]+/g, '').trim() + '.mcworld');
-    addLog(fl, `Done: “${meta.name}.mcworld” is downloading. Double-click it to open in Minecraft Education.`);
-    if (meta.tour && meta.tour.length) addLog(fl, 'Guides appear on first load. Teacher commands: /function tour/start, /function tour/stop1, /function tour/reset.');
-  } catch (e) { addLog(fl, e.message, true); }
-}
 renderStops(); drawFrame();
 })();
 </script>
