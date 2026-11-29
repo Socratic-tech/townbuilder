@@ -84,7 +84,13 @@ footer .legal{margin:10px 0 0;font-size:12px;line-height:1.45}
 footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid var(--line);padding-top:12px}
 .leaflet-container{font:inherit}
 .stop-pin{background:var(--lake);color:#fff;font:700 14px "Atkinson Hyperlegible",sans-serif;border-radius:3px;display:grid;place-items:center;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)}
-.tour-mode #map{cursor:crosshair}
+.tour-mode #map,.spawn-mode #map{cursor:crosshair}
+.spawn-row{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin:0 0 4px}
+.spawn-row p{margin:0;flex:1 1 220px;font-size:14px;color:var(--muted)}
+.spawn-flag{width:30px;height:34px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.45))}
+.linkbtn{background:none;border:0;padding:4px 2px;color:var(--lake);font:inherit;font-size:14px;text-decoration:underline;cursor:pointer}
+.linkbtn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.sub{font-size:15px;margin:14px 0 6px}
 @media (max-width:900px){
   .app{grid-template-columns:1fr}
   .mapcol{position:relative;height:62vh;border-right:0;border-bottom:1px solid var(--line)}
@@ -134,7 +140,14 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
         <select id="vscale"><option value="1">True height (1 block = 1 m)</option><option value="1.5">1.5× taller, easier to see</option><option value="2">2× taller</option></select>
       </li>
       <li>
-        <h2>Plan a tour (optional)</h2>
+        <h2>Start point and tour (optional)</h2>
+        <h3 class="sub">Where students start</h3>
+        <div class="spawn-row">
+          <button class="btn secondary" type="button" id="setSpawn" aria-pressed="false">Choose start point</button>
+          <p id="spawnInfo"></p>
+          <button class="linkbtn" type="button" id="clearSpawn" hidden>Remove start point</button>
+        </div>
+        <h3 class="sub">Guided tour</h3>
         <p class="step-note">Each stop becomes a guide character students can talk to, with a button that sends them to the next stop.</p>
         <button class="btn secondary" type="button" id="addStop" aria-pressed="false">Add stops on the map</button>
         <ul class="stops" id="stops"></ul>
@@ -308,6 +321,9 @@ const B = {};
 B.grass_block = st('grass_block', { snowy: 'false' });
 B.water = st('water', { level: '0' });
 B.spruce_slab = st('spruce_slab', { type: 'bottom', waterlogged: 'false' });
+B.road_slab = st('polished_deepslate_slab', { type: 'bottom', waterlogged: 'false' });
+B.walk_slab = st('smooth_stone_slab', { type: 'bottom', waterlogged: 'false' });
+B.lot_slab = st('polished_andesite_slab', { type: 'bottom', waterlogged: 'false' });
 B.wall = st('stone_brick_wall', { east: 'none', north: 'none', south: 'none', up: 'true', waterlogged: 'false', west: 'none' });
 for (const w of ['oak', 'birch', 'spruce']) { B[w + '_log'] = st(w + '_log', { axis: 'y' }); B[w + '_leaves'] = st(w + '_leaves', { distance: '1', persistent: 'true', waterlogged: 'false' }); }
 const FACES = ['north', 'south', 'west', 'east'];
@@ -383,7 +399,7 @@ function generateWorld(input, opts, log) {
   log = log || (() => {});
   const area = input.area, S = area.size, NC = S >> 4;
   const feat = Object.assign({ roads: true, buildings: true, trees: true, signs: true }, opts.features || {});
-  let denseGrid = null;
+  let denseGrid = null, roadSurf = null;
   const rand = rng(opts.seed || 12345);
   const elev = input.elev; // Float32Array S*S, NaN = nodata
   // ---------- fill nodata with nearest-ish (iterative mean of neighbors, coarse fallback)
@@ -560,19 +576,77 @@ function generateWorld(input, opts, log) {
     const roads = ways.filter(w => RW[w.tags.highway] && !w.tags.tunnel && w.tags.highway !== 'raceway' && w.tags.indoor !== 'yes' && !(w.tags.layer && +w.tags.layer < 0));
     roads.sort((a, b) => RW[a.tags.highway] - RW[b.tags.highway]);
     const bridges = [];
+    // smoothed road surface height (float blocks): along each centerline, then blended across junctions
+    const terrY = i => toY(elev[i]);
+    const rh = new Float32Array(S * S).fill(NaN);
     for (const w of roads) {
       const pts = w.geometry.map(g => PB(g.lat, g.lon)); const hw = w.tags.highway;
       if (w.tags.bridge && w.tags.bridge !== 'no') { bridges.push({ pts, hw, w: RW[hw] }); continue; }
       drawLine(rsurf, S, S, pts, RW[hw], SURF[hw] || B.gray_concrete);
       drawLine(roadMask, S, S, pts, RW[hw], SURF[hw] ? 3 : 1);
       if (CENTER[hw] && w.tags.oneway !== 'yes') drawLine(ctr, S, S, pts, 1, 1);
+      // dense centerline samples every ~1 m with terrain height, then a moving average over ~16 m
+      const sm = [];
+      for (let k = 0; k + 1 < pts.length; k++) {
+        const [ax, az] = pts[k], [bx, bz] = pts[k + 1]; const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az)));
+        for (let t = 0; t < n; t++) sm.push([ax + (bx - ax) * t / n, az + (bz - az) * t / n]);
+      }
+      sm.push(pts[pts.length - 1]);
+      const hs = sm.map(([x, z]) => { const xi = Math.round(x), zi = Math.round(z); if (xi < 0 || zi < 0 || xi >= S || zi >= S) return NaN; const i = zi * S + xi; return wl[i] === -999 ? terrY(i) : NaN; });
+      const W8 = 8, out = new Float32Array(hs.length);
+      for (let k = 0; k < hs.length; k++) { let sum = 0, c = 0; for (let j = Math.max(0, k - W8); j <= Math.min(hs.length - 1, k + W8); j++) if (hs[j] === hs[j]) { sum += hs[j]; c++; } out[k] = c ? sum / c : NaN; }
+      const r = RW[hw] / 2 + 0.5, ri = Math.ceil(r);
+      for (let k = 0; k < sm.length; k++) {
+        const v = out[k]; if (v !== v) continue; const [cx, cz] = sm[k];
+        for (let z = Math.max(0, Math.floor(cz - ri)); z <= Math.min(S - 1, Math.ceil(cz + ri)); z++) for (let x = Math.max(0, Math.floor(cx - ri)); x <= Math.min(S - 1, Math.ceil(cx + ri)); x++) {
+          const dx = x + 0.5 - cx, dz = z + 0.5 - cz; if (dx * dx + dz * dz <= r * r) rh[z * S + x] = v;
+        }
+      }
     }
+    // parking lots and any unassigned road pixels start from the ground itself
+    for (let i = 0; i < S * S; i++) if (rsurf[i] && rh[i] !== rh[i] && wl[i] === -999) rh[i] = terrY(i);
+    // blend junctions/lots: masked box blur over road pixels only (separable, 2 passes)
+    const isRoad = i => rsurf[i] && wl[i] === -999 && rh[i] === rh[i];
+    for (let pass = 0; pass < 2; pass++) for (const horiz of [true, false]) {
+      const R = 3, tmp = new Float32Array(rh);
+      for (let a = 0; a < S; a++) {
+        let sum = 0, cnt = 0; const at = b => horiz ? a * S + b : b * S + a;
+        for (let b = 0; b < Math.min(S, R); b++) { const i = at(b); if (isRoad(i)) { sum += rh[i]; cnt++; } }
+        for (let b = 0; b < S; b++) {
+          const add = b + R, rem = b - R - 1;
+          if (add < S) { const i = at(add); if (isRoad(i)) { sum += rh[i]; cnt++; } }
+          if (rem >= 0) { const i = at(rem); if (isRoad(i)) { sum -= rh[i]; cnt--; } }
+          const i = at(b); if (isRoad(i) && cnt) tmp[i] = sum / cnt;
+        }
+      }
+      rh.set(tmp);
+    }
+    // apply: road becomes the ground surface (cut or fill), with half-slabs on .5 steps
+    const SLAB = new Map([[B.gray_concrete, B.road_slab], [B.yellow_concrete, B.road_slab], [B.smooth_stone, B.walk_slab], [B.polished_andesite, B.lot_slab]]);
+    const roadY = new Int16Array(S * S).fill(-999); roadSurf = new Float32Array(S * S).fill(NaN);
     for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
       const i = z * S + x; let s = rsurf[i]; if (!s || wl[i] !== -999) continue;
+      const t = terrY(i); let h = rh[i] === rh[i] ? Math.min(t + 3, Math.max(t - 3, rh[i])) : t;
       if (ctr[i] && s === B.gray_concrete && (((x + z) / 3) | 0) % 2 === 0) s = B.yellow_concrete;
-      ops.add(x, top[i], z, s, 0);
-      for (let k = 1; k <= 3; k++) ops.add(x, top[i] + k, z, B.air, 0);
+      const slab = SLAB.get(s);
+      const hq = slab ? Math.round(h * 2) / 2 : Math.round(h); const yf = Math.floor(hq);
+      top[i] = yf; mat[i] = s; roadY[i] = yf; roadSurf[i] = hq;
+      if (hq - yf >= 0.5) ops.add(x, yf + 1, z, slab, 0);
     }
+    // shoulders: taper 3 blocks of ground toward the road so it is not in a trench or on a wall
+    let cur = [];
+    for (let i = 0; i < S * S; i++) if (roadY[i] !== -999) cur.push(i);
+    const near = new Int16Array(S * S).fill(-999), dist = new Uint8Array(S * S);
+    for (const i of cur) near[i] = roadY[i];
+    for (let d = 1; d <= 3; d++) {
+      const next = [];
+      for (const i of cur) { const x = i % S, z = (i / S) | 0;
+        for (const j of [x > 0 ? i - 1 : -1, x < S - 1 ? i + 1 : -1, z > 0 ? i - S : -1, z < S - 1 ? i + S : -1]) {
+          if (j < 0 || near[j] !== -999 || wl[j] !== -999 || rsurf[j]) continue; near[j] = near[i]; dist[j] = d; next.push(j);
+        } }
+      cur = next;
+    }
+    for (let i = 0; i < S * S; i++) if (dist[i]) { const r = near[i], t = top[i]; if (Math.abs(r - t) <= 6) top[i] = Math.round(t + (r - t) * (1 - dist[i] / 4)); }
     const btmp = bridges.length ? new Uint8Array(S * S) : null;
     for (const br of bridges) {
       let bx0 = S, bz0 = S, bx1 = 0, bz1 = 0;
@@ -814,10 +888,26 @@ function generateWorld(input, opts, log) {
     const [bx, bz] = best; const i = bz * S + bx;
     return Object.assign({}, s, { x: bx, y: top[i] + 1, z: bz, n: k + 1 });
   });
-  // ---------- spawn
-  let spawn;
-  if (tour.length) spawn = [tour[0].x + 2, tour[0].y, tour[0].z];
-  else { let cx = S >> 1, cz = S >> 1; for (let r = 0; r < S / 2; r += 4) { let f = false; for (const [dx, dz] of [[r, 0], [-r, 0], [0, r], [0, -r]]) { const i = (cz + dz) * S + cx + dx; if (wl[i] === -999 && !bldMask[i] && !roadMask[i]) { cx += dx; cz += dz; f = true; break; } } if (f) break; } spawn = [cx, top[cz * S + cx] + 1, cz]; }
+  // ---------- spawn (teacher's pick > first tour stop > center), on open dry ground
+  const opsAt = (x, z) => { const L = ops.lists[(z >> 4) * ops.nc + (x >> 4)]; if (!L) return false; const k = ((z & 15) << 4) | (x & 15); for (let j = 0; j < L.n; j += 2) if ((L.a[j] & 255) === k && (L.a[j] >> 8) - 64 > top[z * S + x]) return true; return false; };
+  const openSpot = (x0, z0, maxR, avoidRoad) => {
+    for (let r = 0; r <= maxR; r++) for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue; const x = x0 + dx, z = z0 + dz;
+      if (x < 2 || z < 2 || x >= S - 2 || z >= S - 2) continue; const i = z * S + x;
+      if (wl[i] !== -999 || bldMask[i] || (avoidRoad && roadMask[i]) || opsAt(x, z)) continue;
+      return [x, top[i] + 1, z];
+    }
+    return null;
+  };
+  let spawn = null, spawnFrom = 'center';
+  if (input.spawn && isFinite(input.spawn.lat) && isFinite(input.spawn.lon)) {
+    let [x, z] = PB(input.spawn.lat, input.spawn.lon); x = Math.round(x); z = Math.round(z);
+    if (x >= 0 && z >= 0 && x < S && z < S) { spawn = openSpot(x, z, 12, true) || openSpot(x, z, 40, false); if (spawn) spawnFrom = 'teacher'; }
+    if (!spawn) log('Your spawn point is in water with no dry land nearby, so players will start somewhere else.');
+  }
+  if (!spawn && tour.length) { spawn = openSpot(tour[0].x + 2, tour[0].z, 12, false); if (spawn) spawnFrom = 'tour'; }
+  if (!spawn) spawn = openSpot(S >> 1, S >> 1, S >> 1, true) || [S >> 1, top[(S >> 1) * S + (S >> 1)] + 1, S >> 1];
+  log(`Spawn point: ${spawn.join(', ')}` + (spawnFrom === 'teacher' ? ' (your pick)' : spawnFrom === 'tour' ? ' (next to tour stop 1)' : ' (center)'));
   // ---------- preview (1 px = 4 blocks, top-down shaded)
   const PV = Math.max(1, Math.floor(S / 1024)) * 2, pw = Math.floor(S / PV), prev = new Uint8ClampedArray(pw * pw * 4);
   for (let pz = 0; pz < pw; pz++) for (let px = 0; px < pw; px++) {
@@ -863,7 +953,7 @@ function generateWorld(input, opts, log) {
     }
     return { arrs, ents: ops.ents.get(cz * NC + cx) || [] };
   }
-  const meta = { name, size: S, spawn, tour, greatLake: great ? great.name : null, refElev: ref, vscale: vs, seaY: SEA, counts: { buildings: nB, trees: nT, signs: nS, lidarHeights: nLidar }, area: { lat: area.lat, lon: area.lon, size: S, zone: area.zone, E0: area.E0, N1: area.N1 } };
+  const meta = { name, size: S, spawn, spawnFrom, tour, greatLake: great ? great.name : null, refElev: ref, vscale: vs, seaY: SEA, counts: { buildings: nB, trees: nT, signs: nS, lidarHeights: nLidar }, area: { lat: area.lat, lon: area.lon, size: S, zone: area.zone, E0: area.E0, N1: area.N1 } };
   log('Writing chunks…');
   if (opts.format === 'java') writeJava(); else writeBedrockWorld();
   // ---------- Bedrock (.mcworld contents): LevelDB written directly, same layout Chunker produces
@@ -954,7 +1044,7 @@ function generateWorld(input, opts, log) {
       DataVersion: nb.int(DV), version: nb.int(19133), Version: nb.comp({ Id: nb.int(DV), Name: nb.str('1.20.5'), Series: nb.str('main'), Snapshot: nb.byte(0) }),
       LevelName: nb.str(name), GameType: nb.int(1), allowCommands: nb.byte(1), hardcore: nb.byte(0), Difficulty: nb.byte(0), initialized: nb.byte(1),
       SpawnX: nb.int(spawn[0]), SpawnY: nb.int(spawn[1]), SpawnZ: nb.int(spawn[2]), SpawnAngle: nb.float(0), DayTime: nb.long(6000), Time: nb.long(6000), LastPlayed: nb.long(Date.now()),
-      GameRules: nb.comp({ doDaylightCycle: nb.str('false'), doMobSpawning: nb.str('false'), doWeatherCycle: nb.str('false'), keepInventory: nb.str('true'), doFireTick: nb.str('false'), mobGriefing: nb.str('false') }),
+      GameRules: nb.comp({ doDaylightCycle: nb.str('false'), doMobSpawning: nb.str('false'), doWeatherCycle: nb.str('false'), keepInventory: nb.str('true'), doFireTick: nb.str('false'), mobGriefing: nb.str('false'), spawnRadius: nb.str('0') }),
       WorldGenSettings: nb.comp({ seed: nb.long(0), generate_features: nb.byte(0), bonus_chest: nb.byte(0), dimensions: nb.comp({
         'minecraft:overworld': nb.comp({ type: nb.str('minecraft:overworld'), generator: gen }),
         'minecraft:the_nether': nb.comp({ type: nb.str('minecraft:the_nether'), generator: nb.comp({ type: nb.str('minecraft:noise'), settings: nb.str('minecraft:nether'), biome_source: nb.comp({ type: nb.str('minecraft:multi_noise'), preset: nb.str('minecraft:nether') }) }) }),
@@ -966,7 +1056,7 @@ function generateWorld(input, opts, log) {
     files['level.dat'] = opts.gzip(nbtRoot('', level));
     files['townbuilder.json'] = new TextEncoder().encode(JSON.stringify(meta));
   }
-  return { files, meta, preview: { w: pw, h: pw, rgba: prev, scale: PV } };
+  return { files, meta, preview: { w: pw, h: pw, rgba: prev, scale: PV }, debug: opts.debug ? { roadSurf, top, mat, roadMask, elev, toY, ops, S, slab: [B.road_slab, B.walk_slab, B.lot_slab] } : undefined };
 }
 
 // ---------------------------------------------------------------- Bedrock writer helpers
@@ -985,6 +1075,8 @@ function bedrockOf(st) {
     stone_brick_wall: ['cobblestone_wall', { wall_block_type: ['s', 'stone_brick'], wall_connection_type_east: ['s', 'none'], wall_connection_type_north: ['s', 'none'], wall_connection_type_south: ['s', 'none'], wall_connection_type_west: ['s', 'none'], wall_post_bit: ['b', 1] }],
   };
   if (map[n]) return map[n];
+  if (n === 'polished_andesite_slab') return ['stone_block_slab3', { stone_slab_type_3: ['s', 'polished_andesite'], 'minecraft:vertical_half': ['s', 'bottom'] }];
+  if (/_slab$/.test(n)) return [n, { 'minecraft:vertical_half': ['s', 'bottom'] }];
   if (/_log$/.test(n)) return [n, { pillar_axis: ['s', p.axis || 'y'] }];
   if (/_leaves$/.test(n)) return [n, { persistent_bit: ['b', 1], update_bit: ['b', 0] }];
   if (n === 'oak_door') return ['wooden_door', { direction: ['i', DOOR_DIR[p.facing] || 0], door_hinge_bit: ['b', 0], open_bit: ['b', 0], upper_block_bit: ['b', p.half === 'upper' ? 1 : 0] }];
@@ -1171,7 +1263,7 @@ function patchBedrockLevel(bytes, meta) {
   setLE(r, 'showcoordinates', 1, 1); setLE(r, 'commandsEnabled', 1, 1); setLE(r, 'cheatsEnabled', 1, 1);
   setLE(r, 'doweathercycle', 1, 0); setLE(r, 'dodaylightcycle', 1, 0); setLE(r, 'doMobSpawning', 1, 0); setLE(r, 'spawnMobs', 1, 0); setLE(r, 'mobgriefing', 1, 0); setLE(r, 'dofiretick', 1, 0);
   setLE(r, 'GameType', 3, 1);
-  setLE(r, 'SpawnX', 3, meta.spawn[0]); setLE(r, 'SpawnY', 3, meta.spawn[1]); setLE(r, 'SpawnZ', 3, meta.spawn[2]);
+  setLE(r, 'spawnradius', 3, 0); setLE(r, 'SpawnX', 3, meta.spawn[0]); setLE(r, 'SpawnY', 3, meta.spawn[1]); setLE(r, 'SpawnZ', 3, meta.spawn[2]);
   setLE(r, 'Generator', 3, 2);
   const layers = meta.greatLake
     ? { biome_id: 1, block_layers: [{ block_name: 'minecraft:bedrock', count: 1 }, { block_name: 'minecraft:sand', count: 103 }, { block_name: 'minecraft:water', count: 23 }], encoding_version: 6, structure_options: null, world_version: 'version.post_1_18' }
@@ -1427,7 +1519,7 @@ async function fetchLidar(area, report) {
   return { n, x: xs.subarray(0, n), z: zs.subarray(0, n), e: es.subarray(0, n), gn: gx.length, gx: Float32Array.from(gx), gz: Float32Array.from(gz), ge: Float32Array.from(ge), survey: hits[0].properties.name };
 }
 self.onmessage = async ev => {
-  const { lat, lon, size, name, features, vscale, tour, forceBackup, format } = ev.data; self.FORCE_BACKUP = !!forceBackup;
+  const { lat, lon, size, name, features, vscale, tour, spawn, forceBackup, format } = ev.data; self.FORCE_BACKUP = !!forceBackup;
   try {
     const area = C.makeArea(lat, lon, size);
     const lakes = C.nearGreatLake(lat, lon);
@@ -1444,7 +1536,7 @@ self.onmessage = async ev => {
     P.elev = 1; P.data = 1; prog();
     log('Building the world…');
     P.lid = 1; prog();
-    const res = C.generateWorld({ area, elev, bathy, osm, fema, canopy, tour, lidar }, { name, features, vscale, format: format === 'java' ? 'java' : 'bedrock', seed: Math.floor(lat * 1e4) ^ Math.floor(lon * 1e4), zlib: b => fflate.zlibSync(b, { level: 5 }), gzip: b => fflate.gzipSync(b), deflateRaw: b => fflate.deflateSync(b, { level: 6 }), progress: f => { P.gen = f; prog(); } }, log);
+    const res = C.generateWorld({ area, elev, bathy, osm, fema, canopy, tour, lidar, spawn }, { name, features, vscale, format: format === 'java' ? 'java' : 'bedrock', seed: Math.floor(lat * 1e4) ^ Math.floor(lon * 1e4), zlib: b => fflate.zlibSync(b, { level: 5 }), gzip: b => fflate.gzipSync(b), deflateRaw: b => fflate.deflateSync(b, { level: 6 }), progress: f => { P.gen = f; prog(); } }, log);
     log('Packing the download…');
     const folder = name.replace(/[^\w\- ]+/g, '').trim() || 'My Town'; const z = {};
     if (format === 'java') { for (const [p, d] of Object.entries(res.files)) z[folder + '/' + p] = [d, { level: /\.mca$/.test(p) ? 0 : 6 }]; }
@@ -1459,7 +1551,7 @@ self.onmessage = async ev => {
 const C = window.TownCore;
 const $ = s => document.querySelector(s);
 const store = { get(k, d) { try { const v = localStorage.getItem('tb_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('tb_' + k, JSON.stringify(v)); } catch (e) {} } };
-let state = Object.assign({ lat: 42.4030, lon: -86.2760, zoom: 14, size: 2048, name: 'My Town', tour: [], vscale: '1', features: { roads: true, buildings: true, trees: true, signs: true } }, store.get('state', {}));
+let state = Object.assign({ lat: 42.4030, lon: -86.2760, zoom: 14, size: 2048, name: 'My Town', tour: [], spawn: null, vscale: '1', features: { roads: true, buildings: true, trees: true, signs: true } }, store.get('state', {}));
 const save = () => store.set('state', state);
 // ---------- map
 const map = L.map('map', { zoomControl: true }).setView([state.lat, state.lon], state.zoom);
@@ -1502,11 +1594,37 @@ document.querySelectorAll('#sizeSeg button').forEach(b => { b.setAttribute('aria
 for (const [id, k] of [['#fRoads', 'roads'], ['#fBuildings', 'buildings'], ['#fTrees', 'trees'], ['#fSigns', 'signs'], ['#fHeights', 'heights']]) { const el = $(id); el.checked = state.features[k] !== false; el.addEventListener('change', () => { state.features[k] = el.checked; save(); }); }
 $('#vscale').value = state.vscale; $('#vscale').addEventListener('change', e => { state.vscale = e.target.value; save(); });
 // ---------- tour
-let tourMode = false; const pins = L.layerGroup().addTo(map);
-$('#addStop').addEventListener('click', () => { tourMode = !tourMode; document.body.classList.toggle('tour-mode', tourMode); $('#addStop').setAttribute('aria-pressed', String(tourMode)); $('#addStop').textContent = tourMode ? 'Done adding stops' : 'Add stops on the map'; $('#maphint').textContent = tourMode ? 'Click inside the frame to place a tour stop. Drag a numbered pin to move it.' : 'Drag the map to center your town inside the frame.'; });
+// one click mode at a time: null, 'tour' or 'spawn'
+let mode = null; const pins = L.layerGroup().addTo(map); let spawnPin = null;
+const HINT = { tour: 'Click inside the frame to place a tour stop. Drag a numbered pin to move it.', spawn: 'Click inside the frame where students should appear. Drag the flag to move it.', none: 'Drag the map to center your town inside the frame.' };
+function setMode(m) {
+  mode = m; document.body.classList.toggle('tour-mode', m === 'tour'); document.body.classList.toggle('spawn-mode', m === 'spawn');
+  $('#addStop').setAttribute('aria-pressed', String(m === 'tour')); $('#addStop').textContent = m === 'tour' ? 'Done adding stops' : 'Add stops on the map';
+  $('#setSpawn').setAttribute('aria-pressed', String(m === 'spawn')); $('#setSpawn').textContent = m === 'spawn' ? 'Cancel' : state.spawn ? 'Move start point' : 'Choose start point';
+  $('#maphint').textContent = HINT[m || 'none'];
+}
+$('#addStop').addEventListener('click', () => setMode(mode === 'tour' ? null : 'tour'));
+$('#setSpawn').addEventListener('click', () => setMode(mode === 'spawn' ? null : 'spawn'));
+$('#clearSpawn').addEventListener('click', () => { state.spawn = null; save(); markSpawn(); setMode(null); });
+const FLAG = '<svg class="spawn-flag" viewBox="0 0 30 34" aria-hidden="true"><rect x="5" y="3" width="2.6" height="29" rx="1" fill="#1E2A23"/><path d="M7.6 4h18l-4.5 6 4.5 6h-18z" fill="#4C8A3C" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/><circle cx="6.3" cy="31.5" r="2.6" fill="#fff" stroke="#1E2A23" stroke-width="1.4"/></svg>';
+function markSpawn() {
+  if (spawnPin) { map.removeLayer(spawnPin); spawnPin = null; }
+  const info = $('#spawnInfo'); $('#clearSpawn').hidden = !state.spawn;
+  if (!state.spawn) { info.textContent = state.tour.length ? 'Not set: students start next to tour stop 1.' : 'Not set: students start near the middle of the world.'; $('#setSpawn').textContent = mode === 'spawn' ? 'Cancel' : 'Choose start point'; return; }
+  const out = area && !inside(state.spawn.lat, state.spawn.lon);
+  spawnPin = L.marker([state.spawn.lat, state.spawn.lon], { draggable: true, title: 'Start point', zIndexOffset: 500, icon: L.divIcon({ className: '', html: FLAG, iconSize: [30, 34], iconAnchor: [6, 32] }) }).addTo(map);
+  spawnPin.on('dragend', ev => { const p = ev.target.getLatLng(); state.spawn = { lat: p.lat, lon: p.lng }; save(); markSpawn(); });
+  info.textContent = out ? 'The start point is outside the frame. Move it inside or remove it.' : 'Set: students appear at the flag. If it lands on a building or in water, they start on the nearest open ground.';
+  info.style.color = out ? 'var(--warn)' : '';
+  if (mode !== 'spawn') $('#setSpawn').textContent = 'Move start point';
+}
 function inside(lat, lon) { const [x, z] = C.toBlock(area, lat, lon); return x > 4 && z > 4 && x < area.size - 4 && z < area.size - 4; }
 map.on('click', e => {
-  if (!tourMode) return;
+  if (!mode) return;
+  if (mode === 'spawn') {
+    if (!inside(e.latlng.lat, e.latlng.lng)) { $('#maphint').textContent = 'The start point needs to be inside the frame.'; return; }
+    state.spawn = { lat: e.latlng.lat, lon: e.latlng.lng }; save(); setMode(null); markSpawn(); return;
+  }
   if (!inside(e.latlng.lat, e.latlng.lng)) { $('#maphint').textContent = 'Tour stops need to be inside the frame.'; return; }
   if (state.tour.length >= 12) { $('#maphint').textContent = 'You can add up to 12 stops.'; return; }
   state.tour.push({ title: '', text: '', question: '', lat: e.latlng.lat, lon: e.latlng.lng }); renderStops(); markStops(); save();
@@ -1520,6 +1638,7 @@ function markStops() {
     m.on('dragend', ev => { const p = ev.target.getLatLng(); s.lat = p.lat; s.lon = p.lng; save(); markStops(); });
     pins.addLayer(m);
   });
+  markSpawn();
 }
 function renderStops() {
   const ul = $('#stops'); ul.innerHTML = '';
@@ -1542,6 +1661,7 @@ const workerURL = URL.createObjectURL(new Blob([$('#core').textContent, '\n', $(
 let lastZip = null, lastName = '';
 function addLog(ul, m, err) { const li = document.createElement('li'); li.textContent = m; if (err) li.className = 'err'; ul.appendChild(li); ul.scrollTop = ul.scrollHeight; }
 $('#build').addEventListener('click', () => {
+  if (state.spawn && !inside(state.spawn.lat, state.spawn.lon)) { addLog($('#log'), 'The start point is outside the frame. Move it inside or remove it.', true); return; }
   const bad = state.tour.findIndex(s => !inside(s.lat, s.lon));
   if (bad >= 0) { addLog($('#log'), `Tour stop ${bad + 1} is outside the frame. Move it inside or delete it.`, true); return; }
   const missing = state.tour.findIndex(s => !s.title.trim() || !s.text.trim());
@@ -1583,7 +1703,7 @@ $('#build').addEventListener('click', () => {
       download(new Blob([d.zip], { type: 'application/octet-stream' }), lastName);
     }
   };
-  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: state.features, vscale: +state.vscale, tour: state.tour, forceBackup: /[?&]backup=1/.test(location.search), format: $('#fJava').checked ? 'java' : 'bedrock' });
+  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: state.features, vscale: +state.vscale, tour: state.tour, spawn: state.spawn, forceBackup: /[?&]backup=1/.test(location.search), format: $('#fJava').checked ? 'java' : 'bedrock' });
 });
 $('#dlWorld').addEventListener('click', () => { if (lastZip) download(new Blob([lastZip], { type: 'application/octet-stream' }), lastName); });
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }

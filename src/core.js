@@ -132,6 +132,9 @@ const B = {};
 B.grass_block = st('grass_block', { snowy: 'false' });
 B.water = st('water', { level: '0' });
 B.spruce_slab = st('spruce_slab', { type: 'bottom', waterlogged: 'false' });
+B.road_slab = st('polished_deepslate_slab', { type: 'bottom', waterlogged: 'false' });
+B.walk_slab = st('smooth_stone_slab', { type: 'bottom', waterlogged: 'false' });
+B.lot_slab = st('polished_andesite_slab', { type: 'bottom', waterlogged: 'false' });
 B.wall = st('stone_brick_wall', { east: 'none', north: 'none', south: 'none', up: 'true', waterlogged: 'false', west: 'none' });
 for (const w of ['oak', 'birch', 'spruce']) { B[w + '_log'] = st(w + '_log', { axis: 'y' }); B[w + '_leaves'] = st(w + '_leaves', { distance: '1', persistent: 'true', waterlogged: 'false' }); }
 const FACES = ['north', 'south', 'west', 'east'];
@@ -207,7 +210,7 @@ function generateWorld(input, opts, log) {
   log = log || (() => {});
   const area = input.area, S = area.size, NC = S >> 4;
   const feat = Object.assign({ roads: true, buildings: true, trees: true, signs: true }, opts.features || {});
-  let denseGrid = null;
+  let denseGrid = null, roadSurf = null;
   const rand = rng(opts.seed || 12345);
   const elev = input.elev; // Float32Array S*S, NaN = nodata
   // ---------- fill nodata with nearest-ish (iterative mean of neighbors, coarse fallback)
@@ -384,19 +387,77 @@ function generateWorld(input, opts, log) {
     const roads = ways.filter(w => RW[w.tags.highway] && !w.tags.tunnel && w.tags.highway !== 'raceway' && w.tags.indoor !== 'yes' && !(w.tags.layer && +w.tags.layer < 0));
     roads.sort((a, b) => RW[a.tags.highway] - RW[b.tags.highway]);
     const bridges = [];
+    // smoothed road surface height (float blocks): along each centerline, then blended across junctions
+    const terrY = i => toY(elev[i]);
+    const rh = new Float32Array(S * S).fill(NaN);
     for (const w of roads) {
       const pts = w.geometry.map(g => PB(g.lat, g.lon)); const hw = w.tags.highway;
       if (w.tags.bridge && w.tags.bridge !== 'no') { bridges.push({ pts, hw, w: RW[hw] }); continue; }
       drawLine(rsurf, S, S, pts, RW[hw], SURF[hw] || B.gray_concrete);
       drawLine(roadMask, S, S, pts, RW[hw], SURF[hw] ? 3 : 1);
       if (CENTER[hw] && w.tags.oneway !== 'yes') drawLine(ctr, S, S, pts, 1, 1);
+      // dense centerline samples every ~1 m with terrain height, then a moving average over ~16 m
+      const sm = [];
+      for (let k = 0; k + 1 < pts.length; k++) {
+        const [ax, az] = pts[k], [bx, bz] = pts[k + 1]; const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az)));
+        for (let t = 0; t < n; t++) sm.push([ax + (bx - ax) * t / n, az + (bz - az) * t / n]);
+      }
+      sm.push(pts[pts.length - 1]);
+      const hs = sm.map(([x, z]) => { const xi = Math.round(x), zi = Math.round(z); if (xi < 0 || zi < 0 || xi >= S || zi >= S) return NaN; const i = zi * S + xi; return wl[i] === -999 ? terrY(i) : NaN; });
+      const W8 = 8, out = new Float32Array(hs.length);
+      for (let k = 0; k < hs.length; k++) { let sum = 0, c = 0; for (let j = Math.max(0, k - W8); j <= Math.min(hs.length - 1, k + W8); j++) if (hs[j] === hs[j]) { sum += hs[j]; c++; } out[k] = c ? sum / c : NaN; }
+      const r = RW[hw] / 2 + 0.5, ri = Math.ceil(r);
+      for (let k = 0; k < sm.length; k++) {
+        const v = out[k]; if (v !== v) continue; const [cx, cz] = sm[k];
+        for (let z = Math.max(0, Math.floor(cz - ri)); z <= Math.min(S - 1, Math.ceil(cz + ri)); z++) for (let x = Math.max(0, Math.floor(cx - ri)); x <= Math.min(S - 1, Math.ceil(cx + ri)); x++) {
+          const dx = x + 0.5 - cx, dz = z + 0.5 - cz; if (dx * dx + dz * dz <= r * r) rh[z * S + x] = v;
+        }
+      }
     }
+    // parking lots and any unassigned road pixels start from the ground itself
+    for (let i = 0; i < S * S; i++) if (rsurf[i] && rh[i] !== rh[i] && wl[i] === -999) rh[i] = terrY(i);
+    // blend junctions/lots: masked box blur over road pixels only (separable, 2 passes)
+    const isRoad = i => rsurf[i] && wl[i] === -999 && rh[i] === rh[i];
+    for (let pass = 0; pass < 2; pass++) for (const horiz of [true, false]) {
+      const R = 3, tmp = new Float32Array(rh);
+      for (let a = 0; a < S; a++) {
+        let sum = 0, cnt = 0; const at = b => horiz ? a * S + b : b * S + a;
+        for (let b = 0; b < Math.min(S, R); b++) { const i = at(b); if (isRoad(i)) { sum += rh[i]; cnt++; } }
+        for (let b = 0; b < S; b++) {
+          const add = b + R, rem = b - R - 1;
+          if (add < S) { const i = at(add); if (isRoad(i)) { sum += rh[i]; cnt++; } }
+          if (rem >= 0) { const i = at(rem); if (isRoad(i)) { sum -= rh[i]; cnt--; } }
+          const i = at(b); if (isRoad(i) && cnt) tmp[i] = sum / cnt;
+        }
+      }
+      rh.set(tmp);
+    }
+    // apply: road becomes the ground surface (cut or fill), with half-slabs on .5 steps
+    const SLAB = new Map([[B.gray_concrete, B.road_slab], [B.yellow_concrete, B.road_slab], [B.smooth_stone, B.walk_slab], [B.polished_andesite, B.lot_slab]]);
+    const roadY = new Int16Array(S * S).fill(-999); roadSurf = new Float32Array(S * S).fill(NaN);
     for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
       const i = z * S + x; let s = rsurf[i]; if (!s || wl[i] !== -999) continue;
+      const t = terrY(i); let h = rh[i] === rh[i] ? Math.min(t + 3, Math.max(t - 3, rh[i])) : t;
       if (ctr[i] && s === B.gray_concrete && (((x + z) / 3) | 0) % 2 === 0) s = B.yellow_concrete;
-      ops.add(x, top[i], z, s, 0);
-      for (let k = 1; k <= 3; k++) ops.add(x, top[i] + k, z, B.air, 0);
+      const slab = SLAB.get(s);
+      const hq = slab ? Math.round(h * 2) / 2 : Math.round(h); const yf = Math.floor(hq);
+      top[i] = yf; mat[i] = s; roadY[i] = yf; roadSurf[i] = hq;
+      if (hq - yf >= 0.5) ops.add(x, yf + 1, z, slab, 0);
     }
+    // shoulders: taper 3 blocks of ground toward the road so it is not in a trench or on a wall
+    let cur = [];
+    for (let i = 0; i < S * S; i++) if (roadY[i] !== -999) cur.push(i);
+    const near = new Int16Array(S * S).fill(-999), dist = new Uint8Array(S * S);
+    for (const i of cur) near[i] = roadY[i];
+    for (let d = 1; d <= 3; d++) {
+      const next = [];
+      for (const i of cur) { const x = i % S, z = (i / S) | 0;
+        for (const j of [x > 0 ? i - 1 : -1, x < S - 1 ? i + 1 : -1, z > 0 ? i - S : -1, z < S - 1 ? i + S : -1]) {
+          if (j < 0 || near[j] !== -999 || wl[j] !== -999 || rsurf[j]) continue; near[j] = near[i]; dist[j] = d; next.push(j);
+        } }
+      cur = next;
+    }
+    for (let i = 0; i < S * S; i++) if (dist[i]) { const r = near[i], t = top[i]; if (Math.abs(r - t) <= 6) top[i] = Math.round(t + (r - t) * (1 - dist[i] / 4)); }
     const btmp = bridges.length ? new Uint8Array(S * S) : null;
     for (const br of bridges) {
       let bx0 = S, bz0 = S, bx1 = 0, bz1 = 0;
@@ -638,10 +699,26 @@ function generateWorld(input, opts, log) {
     const [bx, bz] = best; const i = bz * S + bx;
     return Object.assign({}, s, { x: bx, y: top[i] + 1, z: bz, n: k + 1 });
   });
-  // ---------- spawn
-  let spawn;
-  if (tour.length) spawn = [tour[0].x + 2, tour[0].y, tour[0].z];
-  else { let cx = S >> 1, cz = S >> 1; for (let r = 0; r < S / 2; r += 4) { let f = false; for (const [dx, dz] of [[r, 0], [-r, 0], [0, r], [0, -r]]) { const i = (cz + dz) * S + cx + dx; if (wl[i] === -999 && !bldMask[i] && !roadMask[i]) { cx += dx; cz += dz; f = true; break; } } if (f) break; } spawn = [cx, top[cz * S + cx] + 1, cz]; }
+  // ---------- spawn (teacher's pick > first tour stop > center), on open dry ground
+  const opsAt = (x, z) => { const L = ops.lists[(z >> 4) * ops.nc + (x >> 4)]; if (!L) return false; const k = ((z & 15) << 4) | (x & 15); for (let j = 0; j < L.n; j += 2) if ((L.a[j] & 255) === k && (L.a[j] >> 8) - 64 > top[z * S + x]) return true; return false; };
+  const openSpot = (x0, z0, maxR, avoidRoad) => {
+    for (let r = 0; r <= maxR; r++) for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue; const x = x0 + dx, z = z0 + dz;
+      if (x < 2 || z < 2 || x >= S - 2 || z >= S - 2) continue; const i = z * S + x;
+      if (wl[i] !== -999 || bldMask[i] || (avoidRoad && roadMask[i]) || opsAt(x, z)) continue;
+      return [x, top[i] + 1, z];
+    }
+    return null;
+  };
+  let spawn = null, spawnFrom = 'center';
+  if (input.spawn && isFinite(input.spawn.lat) && isFinite(input.spawn.lon)) {
+    let [x, z] = PB(input.spawn.lat, input.spawn.lon); x = Math.round(x); z = Math.round(z);
+    if (x >= 0 && z >= 0 && x < S && z < S) { spawn = openSpot(x, z, 12, true) || openSpot(x, z, 40, false); if (spawn) spawnFrom = 'teacher'; }
+    if (!spawn) log('Your spawn point is in water with no dry land nearby, so players will start somewhere else.');
+  }
+  if (!spawn && tour.length) { spawn = openSpot(tour[0].x + 2, tour[0].z, 12, false); if (spawn) spawnFrom = 'tour'; }
+  if (!spawn) spawn = openSpot(S >> 1, S >> 1, S >> 1, true) || [S >> 1, top[(S >> 1) * S + (S >> 1)] + 1, S >> 1];
+  log(`Spawn point: ${spawn.join(', ')}` + (spawnFrom === 'teacher' ? ' (your pick)' : spawnFrom === 'tour' ? ' (next to tour stop 1)' : ' (center)'));
   // ---------- preview (1 px = 4 blocks, top-down shaded)
   const PV = Math.max(1, Math.floor(S / 1024)) * 2, pw = Math.floor(S / PV), prev = new Uint8ClampedArray(pw * pw * 4);
   for (let pz = 0; pz < pw; pz++) for (let px = 0; px < pw; px++) {
@@ -687,7 +764,7 @@ function generateWorld(input, opts, log) {
     }
     return { arrs, ents: ops.ents.get(cz * NC + cx) || [] };
   }
-  const meta = { name, size: S, spawn, tour, greatLake: great ? great.name : null, refElev: ref, vscale: vs, seaY: SEA, counts: { buildings: nB, trees: nT, signs: nS, lidarHeights: nLidar }, area: { lat: area.lat, lon: area.lon, size: S, zone: area.zone, E0: area.E0, N1: area.N1 } };
+  const meta = { name, size: S, spawn, spawnFrom, tour, greatLake: great ? great.name : null, refElev: ref, vscale: vs, seaY: SEA, counts: { buildings: nB, trees: nT, signs: nS, lidarHeights: nLidar }, area: { lat: area.lat, lon: area.lon, size: S, zone: area.zone, E0: area.E0, N1: area.N1 } };
   log('Writing chunks…');
   if (opts.format === 'java') writeJava(); else writeBedrockWorld();
   // ---------- Bedrock (.mcworld contents): LevelDB written directly, same layout Chunker produces
@@ -778,7 +855,7 @@ function generateWorld(input, opts, log) {
       DataVersion: nb.int(DV), version: nb.int(19133), Version: nb.comp({ Id: nb.int(DV), Name: nb.str('1.20.5'), Series: nb.str('main'), Snapshot: nb.byte(0) }),
       LevelName: nb.str(name), GameType: nb.int(1), allowCommands: nb.byte(1), hardcore: nb.byte(0), Difficulty: nb.byte(0), initialized: nb.byte(1),
       SpawnX: nb.int(spawn[0]), SpawnY: nb.int(spawn[1]), SpawnZ: nb.int(spawn[2]), SpawnAngle: nb.float(0), DayTime: nb.long(6000), Time: nb.long(6000), LastPlayed: nb.long(Date.now()),
-      GameRules: nb.comp({ doDaylightCycle: nb.str('false'), doMobSpawning: nb.str('false'), doWeatherCycle: nb.str('false'), keepInventory: nb.str('true'), doFireTick: nb.str('false'), mobGriefing: nb.str('false') }),
+      GameRules: nb.comp({ doDaylightCycle: nb.str('false'), doMobSpawning: nb.str('false'), doWeatherCycle: nb.str('false'), keepInventory: nb.str('true'), doFireTick: nb.str('false'), mobGriefing: nb.str('false'), spawnRadius: nb.str('0') }),
       WorldGenSettings: nb.comp({ seed: nb.long(0), generate_features: nb.byte(0), bonus_chest: nb.byte(0), dimensions: nb.comp({
         'minecraft:overworld': nb.comp({ type: nb.str('minecraft:overworld'), generator: gen }),
         'minecraft:the_nether': nb.comp({ type: nb.str('minecraft:the_nether'), generator: nb.comp({ type: nb.str('minecraft:noise'), settings: nb.str('minecraft:nether'), biome_source: nb.comp({ type: nb.str('minecraft:multi_noise'), preset: nb.str('minecraft:nether') }) }) }),
@@ -790,7 +867,7 @@ function generateWorld(input, opts, log) {
     files['level.dat'] = opts.gzip(nbtRoot('', level));
     files['townbuilder.json'] = new TextEncoder().encode(JSON.stringify(meta));
   }
-  return { files, meta, preview: { w: pw, h: pw, rgba: prev, scale: PV } };
+  return { files, meta, preview: { w: pw, h: pw, rgba: prev, scale: PV }, debug: opts.debug ? { roadSurf, top, mat, roadMask, elev, toY, ops, S, slab: [B.road_slab, B.walk_slab, B.lot_slab] } : undefined };
 }
 
 // ---------------------------------------------------------------- Bedrock writer helpers
@@ -809,6 +886,8 @@ function bedrockOf(st) {
     stone_brick_wall: ['cobblestone_wall', { wall_block_type: ['s', 'stone_brick'], wall_connection_type_east: ['s', 'none'], wall_connection_type_north: ['s', 'none'], wall_connection_type_south: ['s', 'none'], wall_connection_type_west: ['s', 'none'], wall_post_bit: ['b', 1] }],
   };
   if (map[n]) return map[n];
+  if (n === 'polished_andesite_slab') return ['stone_block_slab3', { stone_slab_type_3: ['s', 'polished_andesite'], 'minecraft:vertical_half': ['s', 'bottom'] }];
+  if (/_slab$/.test(n)) return [n, { 'minecraft:vertical_half': ['s', 'bottom'] }];
   if (/_log$/.test(n)) return [n, { pillar_axis: ['s', p.axis || 'y'] }];
   if (/_leaves$/.test(n)) return [n, { persistent_bit: ['b', 1], update_bit: ['b', 0] }];
   if (n === 'oak_door') return ['wooden_door', { direction: ['i', DOOR_DIR[p.facing] || 0], door_hinge_bit: ['b', 0], open_bit: ['b', 0], upper_block_bit: ['b', p.half === 'upper' ? 1 : 0] }];
@@ -995,7 +1074,7 @@ function patchBedrockLevel(bytes, meta) {
   setLE(r, 'showcoordinates', 1, 1); setLE(r, 'commandsEnabled', 1, 1); setLE(r, 'cheatsEnabled', 1, 1);
   setLE(r, 'doweathercycle', 1, 0); setLE(r, 'dodaylightcycle', 1, 0); setLE(r, 'doMobSpawning', 1, 0); setLE(r, 'spawnMobs', 1, 0); setLE(r, 'mobgriefing', 1, 0); setLE(r, 'dofiretick', 1, 0);
   setLE(r, 'GameType', 3, 1);
-  setLE(r, 'SpawnX', 3, meta.spawn[0]); setLE(r, 'SpawnY', 3, meta.spawn[1]); setLE(r, 'SpawnZ', 3, meta.spawn[2]);
+  setLE(r, 'spawnradius', 3, 0); setLE(r, 'SpawnX', 3, meta.spawn[0]); setLE(r, 'SpawnY', 3, meta.spawn[1]); setLE(r, 'SpawnZ', 3, meta.spawn[2]);
   setLE(r, 'Generator', 3, 2);
   const layers = meta.greatLake
     ? { biome_id: 1, block_layers: [{ block_name: 'minecraft:bedrock', count: 1 }, { block_name: 'minecraft:sand', count: 103 }, { block_name: 'minecraft:water', count: 23 }], encoding_version: 6, structure_options: null, world_version: 'version.post_1_18' }
