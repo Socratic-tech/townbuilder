@@ -128,7 +128,7 @@ const B = {};
 ['air', 'bedrock', 'stone', 'dirt', 'sand', 'gravel', 'water', 'gray_concrete', 'yellow_concrete', 'smooth_stone', 'polished_andesite', 'dirt_path',
   'stone_bricks', 'spruce_planks', 'glass', 'oak_planks', 'birch_planks', 'white_terracotta', 'light_gray_terracotta', 'smooth_sandstone', 'bricks',
   'terracotta', 'brown_terracotta', 'quartz_block', 'light_gray_concrete', 'white_concrete', 'red_terracotta', 'deepslate_tiles', 'dark_oak_planks',
-  'gray_terracotta', 'black_concrete', 'red_concrete', 'cyan_terracotta', 'light_blue_terracotta', 'sandstone', 'clay', 'coarse_dirt'].forEach(n => B[n] = st(n));
+  'gray_terracotta', 'black_concrete', 'red_concrete', 'cyan_terracotta', 'light_blue_terracotta', 'sandstone', 'clay', 'coarse_dirt', 'polished_deepslate'].forEach(n => B[n] = st(n));
 B.grass_block = st('grass_block', { snowy: 'false' });
 B.water = st('water', { level: '0' });
 B.spruce_slab = st('spruce_slab', { type: 'bottom', waterlogged: 'false' });
@@ -433,12 +433,13 @@ function generateWorld(input, opts, log) {
       rh.set(tmp);
     }
     // apply: road becomes the ground surface (cut or fill), with half-slabs on .5 steps
-    const SLAB = new Map([[B.gray_concrete, B.road_slab], [B.yellow_concrete, B.road_slab], [B.smooth_stone, B.walk_slab], [B.polished_andesite, B.lot_slab]]);
+    const SLAB = new Map([[B.polished_deepslate, B.road_slab], [B.yellow_concrete, B.road_slab], [B.smooth_stone, B.walk_slab], [B.polished_andesite, B.lot_slab]]);
     const roadY = new Int16Array(S * S).fill(-999); roadSurf = new Float32Array(S * S).fill(NaN);
     for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
       const i = z * S + x; let s = rsurf[i]; if (!s || wl[i] !== -999) continue;
       const t = terrY(i); let h = rh[i] === rh[i] ? Math.min(t + 3, Math.max(t - 3, rh[i])) : t;
       if (ctr[i] && s === B.gray_concrete && (((x + z) / 3) | 0) % 2 === 0) s = B.yellow_concrete;
+      if (s === B.gray_concrete) s = B.polished_deepslate; // asphalt: full block and slab share one texture
       const slab = SLAB.get(s);
       const hq = slab ? Math.round(h * 2) / 2 : Math.round(h); const yf = Math.floor(hq);
       top[i] = yf; mat[i] = s; roadY[i] = yf; roadSurf[i] = hq;
@@ -470,7 +471,7 @@ function generateWorld(input, opts, log) {
       const deck = Math.max(...ends, SEA + 1);
       for (let z = bz0; z <= bz1; z++) for (let x = bx0; x <= bx1; x++) {
         const i = z * S + x; if (!tmp[i]) continue;
-        const y = Math.max(top[i], deck); ops.add(x, y, z, SURF[br.hw] || B.gray_concrete, 0); roadMask[i] = 1;
+        const y = Math.max(top[i], deck); ops.add(x, y, z, SURF[br.hw] || B.polished_deepslate, 0); roadMask[i] = 1;
         for (let k = 1; k <= 3; k++) ops.add(x, y + k, z, B.air, 0);
         const edge = (x > 0 && !tmp[i - 1]) || (x < S - 1 && !tmp[i + 1]) || (z > 0 && !tmp[i - S]) || (z < S - 1 && !tmp[i + S]);
         if (edge && top[i] < deck) { ops.add(x, deck + 1, z, B.wall, 0); if ((x + z) % 12 === 0) for (let y2 = top[i] + 1; y2 < deck; y2++) ops.add(x, y2, z, B.stone_bricks, 2); }
