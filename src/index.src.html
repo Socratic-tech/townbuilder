@@ -80,6 +80,7 @@ details.adv summary{cursor:pointer}
 .drop.over{border-color:var(--lake);color:var(--ink)}
 .howto{margin:8px 0 0;padding-left:20px}
 .howto li{margin:4px 0}
+footer .legal{margin:10px 0 0;font-size:12px;line-height:1.45}
 footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid var(--line);padding-top:12px}
 .leaflet-container{font:inherit}
 .stop-pin{background:var(--lake);color:#fff;font:700 14px "Atkinson Hyperlegible",sans-serif;border-radius:3px;display:grid;place-items:center;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)}
@@ -165,7 +166,8 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
       © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors (ODbL),
       <a href="https://gis-fema.hub.arcgis.com/pages/usa-structures" target="_blank" rel="noopener">FEMA USA Structures</a>,
       <a href="https://www.mrlc.gov/" target="_blank" rel="noopener">NLCD</a> tree canopy. Works for the United States.
-      Building heights are estimated from building type. Made by <a href="https://socratictech.org/">Socratic Tech</a>.
+      Building heights are measured from lidar where available, otherwise estimated. Made by <a href="https://socratictech.org/">Socratic Tech</a>.
+      <p class="legal">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT. Minecraft and Minecraft Education are trademarks of Microsoft Corporation and are owned solely by Microsoft and Mojang; all rights to them belong to their owners. Town Builder is an independent, free educational tool. Worlds are generated on your computer from public data and are provided as-is, without warranty; check them before classroom use. Map data belongs to its providers and is used under their licenses.</p>
     </footer>
   </main>
 </div>
@@ -517,7 +519,8 @@ $('#build').addEventListener('click', () => {
     let left;
     if (frac < 0.06) left = Math.max(typical - t, 15);
     else { const measured = t / frac, wgt = Math.min(1, frac * 1.4); left = Math.max(0, wgt * measured + (1 - wgt) * Math.max(typical, t + 10) - t); }
-    const msg = frac >= 0.97 || left < 4 ? 'Almost done…' : `About ${fmt(left)} left`;
+    let msg = frac >= 0.97 || left < 4 ? 'Almost done…' : `About ${fmt(left)} left`;
+    if (t > typical * 1.25 && frac < 0.9) msg = 'Taking longer than usual (the data servers are slow right now), still working…';
     $('#eta').innerHTML = `<span class="dot" aria-hidden="true"></span>Working · ${clock(t)} elapsed · ${msg}`;
   };
   tick(); const timer = setInterval(tick, 1000);
