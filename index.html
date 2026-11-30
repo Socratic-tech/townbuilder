@@ -85,6 +85,12 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
 .leaflet-container{font:inherit}
 .stop-pin{background:var(--lake);color:#fff;font:700 14px "Atkinson Hyperlegible",sans-serif;border-radius:3px;display:grid;place-items:center;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.4)}
 .tour-mode #map,.spawn-mode #map{cursor:crosshair}
+.optin{border:1px solid var(--line);border-radius:var(--radius);padding:10px 14px 12px;margin:14px 0 4px;background:var(--lake-soft)}
+.optin legend{font-weight:700;padding:0 6px;font-size:15px}
+.optin .step-note{margin:2px 0 8px}
+.optin label{display:flex;gap:10px;align-items:flex-start;font-weight:400;margin:8px 0 0;line-height:1.4}
+.optin input{margin-top:3px;flex:none}
+.optin label[hidden]{display:none}
 .spawn-row{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin:0 0 4px}
 .spawn-row p{margin:0;flex:1 1 220px;font-size:14px;color:var(--muted)}
 .spawn-flag{width:30px;height:34px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.45))}
@@ -136,6 +142,12 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
           <label><input type="checkbox" id="fSigns" checked> Street-name signs at corners</label>
           <label><input type="checkbox" id="fHeights" checked> Real building heights from lidar</label>
         </div>
+        <fieldset class="optin" id="bottomOpts">
+          <legend>Lake bottoms</legend>
+          <p class="step-note" id="bottomNote">Lake depths come from NOAA's Great Lakes depth map, which shows the general shape of the bottom (about one reading every 90 m).</p>
+          <label id="tbWrap"><input type="checkbox" id="fTopobathy"> <span>Measured shoreline bottom: sandbars, harbor and river channels from Army Corps and NOAA airborne lidar (1 m detail, out to about 1 km from shore). Adds 1–3 minutes.</span></label>
+          <label id="lcWrap"><input type="checkbox" id="fLakeContours"> <span>Michigan inland lake depths from DNR lake maps (surveyed 1929–1980, so expect some change since).</span></label>
+        </fieldset>
         <label for="vscale">Hills</label>
         <select id="vscale"><option value="1">True height (1 block = 1 m)</option><option value="1.5">1.5× taller, easier to see</option><option value="2">2× taller</option></select>
       </li>
@@ -533,7 +545,39 @@ function generateWorld(input, opts, log) {
     } else if (k === 2) depth2[i] = Math.min(3.5, 0.5 + dist * 0.35);
     else depth2[i] = Math.min(6, 0.5 + dist * 0.25);
   }
+  // ---------- opt-in: Michigan DNR inland lake maps (depth bands, meters) for lakes and ponds
+  if (input.lakeContours && input.lakeContours.length) {
+    const lc = new Float32Array(G * G); const bands = input.lakeContours.slice().sort((a, b) => a.min - b.min);
+    for (const b of bands) { const v = b.max > b.min ? (b.min + b.max) / 2 : b.min; if (!(v > 0)) continue; for (const ring of b.rings) fillPolygon(lc, G, G, ring.map(([a, c]) => P2(a, c)), v); }
+    let n = 0;
+    for (let i = 0; i < G * G; i++) if (water2[i] === 3 && lc[i] > 0) { depth2[i] = Math.max(0.4, Math.min(lc[i], 0.4 + dShore[i] * 2 * 0.5)); n++; }
+    if (n) log(`Inland lake depths from Michigan DNR maps: ${(n * 4 / 1e4).toFixed(1)} ha`);
+  }
+  // ---------- opt-in: measured lake bottom (USACE/NOAA topobathy lidar, NAVD88 m on the 2 m grid)
+  let hiW = null, hiD = null;
+  const tb = input.topobathy;
+  if (tb && tb.grid && tb.G === G) {
+    // datum check: survey ground points vs. the elevation model on dry land (both should be NAVD88)
+    let off = 0; if (tb.gx && tb.gx.length > 200) {
+      const d = []; for (let k = 0; k < tb.gx.length; k++) { const x = tb.gx[k] | 0, z = tb.gz[k] | 0; if (x < 0 || z < 0 || x >= S || z >= S || water2[(z >> 1) * G + (x >> 1)]) continue; const v = tb.ge[k] - elev[z * S + x]; if (Math.abs(v) < 80) d.push(v); }
+      if (d.length > 100) { d.sort((a, b) => a - b); off = d[d.length >> 1]; if (Math.abs(off) < 0.3) off = 0; }
+    }
+    // fill small survey gaps (surf, murky water) from neighbors, up to ~12 m
+    const g = Float32Array.from(tb.grid);
+    for (let pass = 0; pass < 6; pass++) { const nx = Float32Array.from(g); let ch = 0;
+      for (let z = 1; z < G - 1; z++) for (let x = 1; x < G - 1; x++) { const i = z * G + x; if (g[i] === g[i] || !water2[i]) continue; let sm = 0, c = 0; for (const j of [i - 1, i + 1, i - G, i + G]) if (g[j] === g[j]) { sm += g[j]; c++; } if (c >= 2) { nx[i] = sm / c; ch++; } }
+      g.set(nx); if (!ch) break; }
+    const cover = new Uint8Array(G * G); let n = 0;
+    hiD = new Float32Array(G * G);
+    for (let i = 0; i < G * G; i++) if (water2[i] && g[i] === g[i]) { cover[i] = 1; hiD[i] = Math.max(0.3, surf2[i] - (g[i] - off)); n++; }
+    if (n) {
+      const dIn = distanceTransform(cover, G, G, true); hiW = new Float32Array(G * G);
+      for (let i = 0; i < G * G; i++) if (cover[i]) hiW[i] = Math.min(1, dIn[i] / 15); // ~30 m feather into the standard depth map
+      log(`Measured lake bottom: ${(n * 4 / 1e4).toFixed(1)} ha of water${off ? ` (datum shift ${off.toFixed(1)} m)` : ''}`);
+    } else hiD = null;
+  }
   const depthS = boxBlur(depth2, G, G, 2);
+  if (hiW) { const hs = boxBlur(hiD, G, G, 1); for (let i = 0; i < G * G; i++) if (hiW[i] > 0) depthS[i] = hiW[i] * hs[i] + (1 - hiW[i]) * depthS[i]; }
   // ---------- 1 m columns: top Y, water level, material
   const top = new Int16Array(S * S), wl = new Int16Array(S * S).fill(-999), mat = new Uint16Array(S * S);
   const landDistGreat = great ? distanceTransform(water2.map(v => v === 1 ? 1 : 0), G, G, false) : null; // cells from great lake (land)
@@ -624,15 +668,49 @@ function generateWorld(input, opts, log) {
     // apply: road becomes the ground surface (cut or fill), with half-slabs on .5 steps
     const SLAB = new Map([[B.polished_deepslate, B.road_slab], [B.yellow_concrete, B.road_slab], [B.smooth_stone, B.walk_slab], [B.polished_andesite, B.lot_slab]]);
     const roadY = new Int16Array(S * S).fill(-999); roadSurf = new Float32Array(S * S).fill(NaN);
+    const rsl = new Uint16Array(S * S); // surface block per road pixel
     for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
       const i = z * S + x; let s = rsurf[i]; if (!s || wl[i] !== -999) continue;
       const t = terrY(i); let h = rh[i] === rh[i] ? Math.min(t + 3, Math.max(t - 3, rh[i])) : t;
       if (ctr[i] && s === B.gray_concrete && (((x + z) / 3) | 0) % 2 === 0) s = B.yellow_concrete;
       if (s === B.gray_concrete) s = B.polished_deepslate; // asphalt: full block and slab share one texture
-      const slab = SLAB.get(s);
-      const hq = slab ? Math.round(h * 2) / 2 : Math.round(h); const yf = Math.floor(hq);
-      top[i] = yf; mat[i] = s; roadY[i] = yf; roadSurf[i] = hq;
-      if (hq - yf >= 0.5) ops.add(x, yf + 1, z, slab, 0);
+      rsl[i] = s; roadSurf[i] = SLAB.get(s) ? Math.round(h * 2) / 2 : Math.round(h);
+    }
+    // clean-up: rounding near a half-block boundary leaves small islands (dips and bumps) in otherwise level road.
+    // Merge any small patch into the level that surrounds it.
+    {
+      const seen = new Uint8Array(S * S), stack = [], comp = [];
+      for (let pass = 0; pass < 3; pass++) {
+        seen.fill(0); let merged = 0;
+        for (let i0 = 0; i0 < S * S; i0++) {
+          const L0 = roadSurf[i0]; if (L0 !== L0 || seen[i0]) continue;
+          comp.length = 0; stack.length = 0; stack.push(i0); seen[i0] = 1; const border = new Map(); let big = false;
+          while (stack.length) {
+            const i = stack.pop(); comp.push(i); if (comp.length > 80) big = true;
+            const x = i % S;
+            for (const j of [x > 0 ? i - 1 : -1, x < S - 1 ? i + 1 : -1, i - S, i + S]) {
+              if (j < 0 || j >= S * S) continue; const L = roadSurf[j]; if (L !== L) continue;
+              if (L === L0) { if (!seen[j]) { seen[j] = 1; stack.push(j); } }
+              else border.set(L, (border.get(L) || 0) + 1);
+            }
+          }
+          if (big || !border.size) continue;
+          let tot = 0, bestL = 0, bestN = 0; for (const [L, n] of border) { tot += n; if (n > bestN) { bestN = n; bestL = L; } }
+          const allUp = [...border.keys()].every(L => L > L0), allDown = [...border.keys()].every(L => L < L0);
+          const noNewSteps = [...border.keys()].every(L => Math.abs(L - bestL) <= 0.5), slabOK = Number.isInteger(bestL) || comp.every(i => SLAB.get(rsl[i]));
+          if ((bestN / tot >= 0.6 || allUp || allDown) && noNewSteps && slabOK && Math.abs(bestL - L0) <= 1) {
+            for (const i of comp) roadSurf[i] = SLAB.get(rsl[i]) ? bestL : Math.round(bestL);
+            merged++;
+          }
+        }
+        if (!merged) break;
+      }
+    }
+    for (let i = 0; i < S * S; i++) {
+      const hq = roadSurf[i]; if (hq !== hq) continue;
+      const x = i % S, z = (i / S) | 0, s = rsl[i], slab = SLAB.get(s), yf = Math.floor(hq);
+      top[i] = yf; mat[i] = s; roadY[i] = yf;
+      if (slab && hq - yf >= 0.5) ops.add(x, yf + 1, z, slab, 0);
     }
     // shoulders: taper 3 blocks of ground toward the road so it is not in a trench or on a wall
     let cur = [];
@@ -660,6 +738,7 @@ function generateWorld(input, opts, log) {
       const deck = Math.max(...ends, SEA + 1);
       for (let z = bz0; z <= bz1; z++) for (let x = bx0; x <= bx1; x++) {
         const i = z * S + x; if (!tmp[i]) continue;
+        if (roadSurf[i] === roadSurf[i] && top[i] >= deck) continue; // the road on land already carries this part (keeps its half-slab ramp)
         const y = Math.max(top[i], deck); ops.add(x, y, z, SURF[br.hw] || B.polished_deepslate, 0); roadMask[i] = 1;
         for (let k = 1; k <= 3; k++) ops.add(x, y + k, z, B.air, 0);
         const edge = (x > 0 && !tmp[i - 1]) || (x < S - 1 && !tmp[i + 1]) || (z > 0 && !tmp[i - S]) || (z < S - 1 && !tmp[i + S]);
@@ -1519,12 +1598,122 @@ async function fetchLidar(area, report) {
   });
   return { n, x: xs.subarray(0, n), z: zs.subarray(0, n), e: es.subarray(0, n), gn: gx.length, gx: Float32Array.from(gx), gz: Float32Array.from(gz), ge: Float32Array.from(ge), survey: hits[0].properties.name };
 }
+
+// Opt-in: measured lake bottom near Great Lakes shores — USACE/NOAA topobathy lidar (NOAA Digital Coast, Entwine/EPT on AWS).
+// Newest surveys first; each is used only where it has bathymetry points (class 29 USACE, class 40 ASPRS).
+const TOPOBATHY = [
+  [15623, 'NOAA 2025 Thunder Bay'], [14013, 'NOAA 2023 Whitefish Point'], [13984, 'NOAA 2023 northern Lake Michigan & Lake Huron'],
+  [9690, 'USACE 2020 Lake Erie'], [9691, 'USACE 2020 Lake St. Clair'], [9302, 'GLOS 2020 Lake Huron'], [9232, 'USACE 2020 Lake Michigan'],
+  [8831, 'USACE 2019 Lake Superior'], [8835, 'USACE 2019 Lake Michigan'], [8833, 'USACE 2019 Lake Huron'],
+  [8626, 'USACE 2018 Lake Huron'], [8617, 'USACE 2018 Lake Erie'], [8575, 'USACE 2018 Lake Ontario']];
+const NOAA_EPT = id => `https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/entwine/geoid18/${id}/`;
+function eptProjector(srs) { // -> (lat, lon) => [x, y] in the point cloud's own coordinates, or null if unsupported
+  const code = +(srs && (srs.horizontal || srs.authority === 'EPSG' && srs.horizontal)) || 0;
+  let zone = 0;
+  if (code >= 6330 && code <= 6348) zone = code - 6329;          // NAD83(2011) / UTM 1N..19N
+  else if (code >= 26901 && code <= 26923) zone = code - 26900;  // NAD83 / UTM
+  else if (code >= 32601 && code <= 32660) zone = code - 32600;  // WGS84 / UTM
+  if (zone) return (la, lo) => C.ll2utm(la, lo, zone);
+  if (code === 3857) { const R = 6378137; return (la, lo) => [lo * Math.PI / 180 * R, Math.log(Math.tan(Math.PI / 4 + la * Math.PI / 360)) * R]; }
+  return null;
+}
+function affineToBlocks(area, proj) { // least-squares fit: point-cloud xy -> block xz (sub-meter over a few km)
+  const S = area.size, P = [[0, 0], [S, 0], [0, S], [S, S], [S / 2, S / 2]].map(([x, z]) => { const [la, lo] = C.toLatLon(area, x, z); return [proj(la, lo), [x, z]]; });
+  const [cx, cy] = P[4][0];
+  const solve = k => { const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], v = [0, 0, 0];
+    for (const [[mx, my], t] of P) { const r = [mx - cx, my - cy, 1]; for (let i = 0; i < 3; i++) { v[i] += r[i] * t[k]; for (let j = 0; j < 3; j++) A[i][j] += r[i] * r[j]; } }
+    for (let i = 0; i < 3; i++) { let m = i; for (let r2 = i + 1; r2 < 3; r2++) if (Math.abs(A[r2][i]) > Math.abs(A[m][i])) m = r2; [A[i], A[m]] = [A[m], A[i]]; [v[i], v[m]] = [v[m], v[i]];
+      for (let r2 = 0; r2 < 3; r2++) if (r2 !== i) { const f = A[r2][i] / A[i][i]; for (let j = 0; j < 3; j++) A[r2][j] -= f * A[i][j]; v[r2] -= f * v[i]; } }
+    return [v[0] / A[0][0], v[1] / A[1][1], v[2] / A[2][2]]; };
+  const ax = solve(0), az = solve(1), xs = P.map(p => p[0][0]), ys = P.map(p => p[0][1]);
+  return { ax, az, cx, cy, q: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
+}
+async function fetchTopobathy(area, report) {
+  const S = area.size, G = S >> 1;
+  const metas = await Promise.all(TOPOBATHY.map(async ([id, name]) => { try { const r = await fetch(NOAA_EPT(id) + 'ept.json'); if (!r.ok) return null; return { id, name, ept: await r.json() }; } catch (e) { return null; } }));
+  const cands = [];
+  for (const m of metas) {
+    if (!m) continue; const proj = eptProjector(m.ept.srs); if (!proj) continue;
+    const fit = affineToBlocks(area, proj), b = m.ept.boundsConforming || m.ept.bounds;
+    const [x0, y0, , x1, y1] = b.length === 6 ? b : [b[0], b[1], 0, b[2], b[3]];
+    if (x0 > fit.q[2] || x1 < fit.q[0] || y0 > fit.q[3] || y1 < fit.q[1]) continue;
+    cands.push(Object.assign(m, { fit }));
+  }
+  if (!cands.length) throw new Error('no shoreline lake-bottom survey covers this spot');
+  if (!lazPerf) { importScripts(LAZ_BASE + 'laz-perf.js'); lazPerf = await createLazPerf({ locateFile: f => LAZ_BASE + f }); }
+  const L = lazPerf;
+  const grid = new Float32Array(G * G).fill(NaN); const used = []; const gx = [], gz = [], ge = [];
+  let ci = 0;
+  for (const c of cands) {
+    const base = NOAA_EPT(c.id), ept = c.ept, [bx0, by0, , bx1] = ept.bounds, W = bx1 - bx0, { ax, az, cx, cy, q } = c.fit;
+    const dmax = Math.max(0, Math.ceil(Math.log2(W / (ept.span || 128) / (S <= 2048 ? 2 : 3))));
+    const nodes = [], pages = new Map();
+    const page = async key => { if (!pages.has(key)) pages.set(key, retry(async () => (await fetch(base + 'ept-hierarchy/' + key + '.json')).json(), 3, 'Lake-bottom survey index')); return pages.get(key); };
+    let H = await page('0-0-0-0');
+    const walk = async (d, X, Y, Z) => {
+      const key = `${d}-${X}-${Y}-${Z}`; let n = H[key];
+      if (n === -1) { Object.assign(H, await page(key)); n = H[key]; }
+      if (!n) return;
+      const cw = W / 2 ** d, nx0 = bx0 + X * cw, ny0 = by0 + Y * cw;
+      if (nx0 > q[2] || nx0 + cw < q[0] || ny0 > q[3] || ny0 + cw < q[1]) return;
+      nodes.push(key); if (d >= dmax) return;
+      const kids = []; for (const dx of [0, 1]) for (const dy of [0, 1]) for (const dz of [0, 1]) kids.push(walk(d + 1, 2 * X + dx, 2 * Y + dy, 2 * Z + dz));
+      await Promise.all(kids);
+    };
+    await walk(0, 0, 0, 0);
+    const sum = new Float32Array(G * G), cnt = new Uint16Array(G * G); let nb = 0, done = 0;
+    await pool(nodes, 6, async key => {
+      const buf = new Uint8Array(await retry(async () => { const r = await fetch(base + 'ept-data/' + key + '.laz'); if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }, 3, 'Lake-bottom survey tile'));
+      const hv = new DataView(buf.buffer); const sx = hv.getFloat64(131, true), sy = hv.getFloat64(139, true), sz = hv.getFloat64(147, true), ox = hv.getFloat64(155, true), oy = hv.getFloat64(163, true), oz = hv.getFloat64(171, true);
+      const ptr = L._malloc(buf.length); L.HEAPU8.set(buf, ptr); const zr = new L.LASZip(); zr.open(ptr, buf.length);
+      const count = zr.getCount(), len = zr.getPointLength(), fmt = zr.getPointFormat(), pp = L._malloc(len);
+      for (let i = 0; i < count; i++) {
+        zr.getPoint(pp); const v = new DataView(L.HEAPU8.buffer, pp, len);
+        const cls = fmt >= 6 ? v.getUint8(16) : (v.getUint8(15) & 31);
+        const bathy = cls === 29 || cls === 40; if (!bathy && cls !== 2) continue;
+        const mx = v.getInt32(0, true) * sx + ox, my = v.getInt32(4, true) * sy + oy;
+        if (mx < q[0] || mx > q[2] || my < q[1] || my > q[3]) continue;
+        const x = ax[0] * (mx - cx) + ax[1] * (my - cy) + ax[2], z = az[0] * (mx - cx) + az[1] * (my - cy) + az[2];
+        if (x < 0 || z < 0 || x >= S || z >= S) continue;
+        const e = v.getInt32(8, true) * sz + oz;
+        if (!bathy) { if ((i & 31) === 0 && gx.length < 200000) { gx.push(x); gz.push(z); ge.push(e); } continue; } // land ground: datum check only
+        const j = (z >> 1) * G + (x >> 1); sum[j] += e; cnt[j]++; nb++;
+      }
+      zr.delete(); L._free(ptr); L._free(pp);
+      report((ci + ++done / nodes.length) / cands.length);
+    });
+    let filled = 0; for (let j = 0; j < G * G; j++) if (cnt[j] && grid[j] !== grid[j]) { grid[j] = sum[j] / cnt[j]; filled++; }
+    if (filled) used.push(c.name); ci++;
+  }
+  if (!used.length) throw new Error('the shoreline survey has no lake-bottom points in this area');
+  return { grid, G, gx: Float32Array.from(gx), gz: Float32Array.from(gz), ge: Float32Array.from(ge), surveys: used };
+}
+// Opt-in (Michigan): inland lake depth maps — Michigan DNR Inland Lake Contours (State of Michigan open GIS data).
+const MI_HYDRO = 'https://gisago.mcgi.state.mi.us/arcgis/rest/services/OpenData/hydro/MapServer';
+async function fetchLakeContours(area) {
+  const info = await retry(async () => (await fetch(MI_HYDRO + '?f=json')).json(), 2, 'Michigan lake maps');
+  const lyr = (info.layers || []).find(l => /lake.*contour/i.test(l.name)); if (!lyr) throw new Error('lake contour layer not found');
+  const [s0, w0, n0, e0] = area.bboxLL; const out = []; let offset = 0;
+  for (let page = 0; page < 40; page++) {
+    const u = `${MI_HYDRO}/${lyr.id}/query?where=1%3D1&geometry=${w0},${s0},${e0},${n0}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&returnGeometry=true&outSR=4326&f=json&resultOffset=${offset}&resultRecordCount=500`;
+    const j = await retry(async () => { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); const d = await r.json(); if (d.error) throw new Error(d.error.message || 'query error'); return d; }, 3, 'Michigan lake maps');
+    for (const f of j.features || []) {
+      const a = {}; for (const k in f.attributes) a[k.toUpperCase()] = f.attributes[k];
+      let lo = +a.MIN_DEPTH, hi = +a.MAX_DEPTH; if (!isFinite(lo) && isFinite(+a.DEPTH)) lo = hi = +a.DEPTH; if (!isFinite(lo)) continue; if (!isFinite(hi)) hi = lo;
+      const rings = (f.geometry && f.geometry.rings || []).map(r => r.map(([x, y]) => [y, x])); if (!rings.length) continue;
+      out.push({ min: lo, max: hi, lake: a.LAKE || '', rings });
+    }
+    if (!j.exceededTransferLimit || !(j.features || []).length) break; offset += (j.features || []).length;
+  }
+  return out;
+}
 self.onmessage = async ev => {
   const { lat, lon, size, name, features, vscale, tour, spawn, forceBackup, format } = ev.data; self.FORCE_BACKUP = !!forceBackup;
   try {
     const area = C.makeArea(lat, lon, size);
     const lakes = C.nearGreatLake(lat, lon);
-    const P = { elev: 0, data: 0, gen: 0, lid: 0 }; const prog = () => post('progress', { f: P.elev * 0.3 + P.data * 0.1 + P.lid * 0.2 + P.gen * 0.4 });
+    const P = { elev: 0, data: 0, gen: 0, lid: 0, tb: 0 }; const useTB = !!(features.topobathy && lakes.length);
+    const prog = () => post('progress', { f: useTB ? P.elev * 0.25 + P.data * 0.08 + P.lid * 0.15 + P.tb * 0.2 + P.gen * 0.32 : P.elev * 0.3 + P.data * 0.1 + P.lid * 0.2 + P.gen * 0.4 });
     log('Downloading elevation (USGS lidar)…');
     const tasks = [fetchElevation(area, f => { P.elev = f; prog(); })];
     tasks.push(lakes.length ? fetchBathy(area, lakes[0]).then(b => { log(`Lake depths loaded (${lakes[0].name}).`); return b; }).catch(e => { log('Lake depths unavailable; using a modeled lake bottom.'); return null; }) : Promise.resolve(null));
@@ -1533,11 +1722,13 @@ self.onmessage = async ev => {
     tasks.push(features.buildings ? fetchFEMA(area).then(f => { log(`Building footprints: ${f.length}.`); P.data += 0.3; prog(); return f; }).catch(e => { log('Building footprints unavailable; using OpenStreetMap buildings only.'); return []; }) : Promise.resolve([]));
     tasks.push(features.trees ? fetchCanopy(area).then(c => { log('Tree canopy loaded.'); P.data += 0.2; prog(); return c; }).catch(e => { log('Tree canopy unavailable; placing yard trees instead.'); return null; }) : Promise.resolve(null));
     tasks.push(features.buildings && features.heights !== false ? (log('Downloading lidar point clouds for building heights…'), fetchLidar(area, f => { P.lid = f; prog(); }).then(l => { log(`Lidar loaded (${l.survey}).`); return l; }).catch(e => { log('Lidar heights unavailable (' + e.message + '); estimating heights from building type.'); return null; })) : Promise.resolve(null));
-    const [elev, bathy, osm, fema, canopy, lidar] = await Promise.all(tasks);
+    tasks.push(useTB ? (log('Downloading measured lake bottom near shore (Army Corps / NOAA lidar)…'), fetchTopobathy(area, f => { P.tb = f; prog(); }).then(t => { log(`Measured lake bottom loaded (${t.surveys.join(', ')}).`); return t; }).catch(e => { log('Detailed lake bottom unavailable (' + e.message + '); using the standard lake depth map.'); return null; })) : Promise.resolve(null));
+    tasks.push(features.lakeContours ? fetchLakeContours(area).then(c => { log(c.length ? `Michigan inland lake maps: ${new Set(c.map(x => x.lake)).size} lake(s).` : 'No Michigan inland lake maps in this area.'); return c; }).catch(e => { log('Michigan inland lake maps unavailable (' + e.message + ').'); return null; }) : Promise.resolve(null));
+    const [elev, bathy, osm, fema, canopy, lidar, topobathy, lakeContours] = await Promise.all(tasks);
     P.elev = 1; P.data = 1; prog();
     log('Building the world…');
-    P.lid = 1; prog();
-    const res = C.generateWorld({ area, elev, bathy, osm, fema, canopy, tour, lidar, spawn }, { name, features, vscale, format: format === 'java' ? 'java' : 'bedrock', seed: Math.floor(lat * 1e4) ^ Math.floor(lon * 1e4), zlib: b => fflate.zlibSync(b, { level: 5 }), gzip: b => fflate.gzipSync(b), deflateRaw: b => fflate.deflateSync(b, { level: 6 }), progress: f => { P.gen = f; prog(); } }, log);
+    P.lid = 1; P.tb = 1; prog();
+    const res = C.generateWorld({ area, elev, bathy, osm, fema, canopy, tour, lidar, spawn, topobathy, lakeContours }, { name, features, vscale, format: format === 'java' ? 'java' : 'bedrock', seed: Math.floor(lat * 1e4) ^ Math.floor(lon * 1e4), zlib: b => fflate.zlibSync(b, { level: 5 }), gzip: b => fflate.gzipSync(b), deflateRaw: b => fflate.deflateSync(b, { level: 6 }), progress: f => { P.gen = f; prog(); } }, log);
     log('Packing the download…');
     const folder = name.replace(/[^\w\- ]+/g, '').trim() || 'My Town'; const z = {};
     if (format === 'java') { for (const [p, d] of Object.entries(res.files)) z[folder + '/' + p] = [d, { level: /\.mca$/.test(p) ? 0 : 6 }]; }
@@ -1574,6 +1765,9 @@ function drawFrame() {
   }
   const km = (area.size / 1000).toFixed(1), lake = C.nearGreatLake(c.lat, c.lng)[0];
   $('#facts').textContent = `${area.size.toLocaleString()} × ${area.size.toLocaleString()} blocks (${km} km square). ${lake ? 'Near ' + lake.name + ': real lake-bottom depths will be added.' : ''}`;
+  const inMI = c.lat > 41.69 && c.lat < 48.3 && c.lng > -90.42 && c.lng < -82.4 && !(c.lat < 45.0 && c.lng < -87.0) && !(c.lat < 42.0 && c.lng > -83.5);
+  $('#tbWrap').hidden = !lake; $('#lcWrap').hidden = !inMI; $('#bottomOpts').hidden = !lake && !inMI;
+  $('#bottomNote').hidden = !lake;
   markStops(); save();
 }
 map.on('moveend zoomend', drawFrame);
@@ -1593,6 +1787,7 @@ $('#searchForm').addEventListener('submit', async e => {
 $('#wname').value = state.name; $('#wname').addEventListener('input', e => { state.name = e.target.value; save(); });
 document.querySelectorAll('#sizeSeg button').forEach(b => { b.setAttribute('aria-pressed', String(+b.dataset.s === state.size)); b.addEventListener('click', () => { state.size = +b.dataset.s; document.querySelectorAll('#sizeSeg button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); drawFrame(); }); });
 for (const [id, k] of [['#fRoads', 'roads'], ['#fBuildings', 'buildings'], ['#fTrees', 'trees'], ['#fSigns', 'signs'], ['#fHeights', 'heights']]) { const el = $(id); el.checked = state.features[k] !== false; el.addEventListener('change', () => { state.features[k] = el.checked; save(); }); }
+for (const [id, k] of [['#fTopobathy', 'topobathy'], ['#fLakeContours', 'lakeContours']]) { const el = $(id); el.checked = state.features[k] === true; el.addEventListener('change', () => { state.features[k] = el.checked; save(); }); } // opt-in: off unless chosen
 $('#vscale').value = state.vscale; $('#vscale').addEventListener('change', e => { state.vscale = e.target.value; save(); });
 // ---------- tour
 // one click mode at a time: null, 'tour' or 'spawn'
@@ -1671,7 +1866,7 @@ $('#build').addEventListener('click', () => {
   $('#build').disabled = true; $('#build').textContent = 'Building…';
   const w = new Worker(workerURL); const t0 = performance.now();
   // time estimate: start from typical build times for this size, then trust the measured pace more as progress grows
-  const typical = { 1024: 45, 2048: 100, 3072: 180, 4096: 280 }[state.size] || 120;
+  const typical = ({ 1024: 45, 2048: 100, 3072: 180, 4096: 280 }[state.size] || 120) + (state.features.topobathy === true && !$('#tbWrap').hidden ? { 1024: 40, 2048: 80, 3072: 130, 4096: 180 }[state.size] || 90 : 0);
   let frac = 0;
   const fmt = sec => sec < 60 ? `${Math.max(5, Math.round(sec / 5) * 5)} sec` : `${Math.round(sec / 60)} min`;
   const clock = sec => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
@@ -1704,7 +1899,7 @@ $('#build').addEventListener('click', () => {
       download(new Blob([d.zip], { type: 'application/octet-stream' }), lastName);
     }
   };
-  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: state.features, vscale: +state.vscale, tour: state.tour, spawn: state.spawn, forceBackup: /[?&]backup=1/.test(location.search), format: $('#fJava').checked ? 'java' : 'bedrock' });
+  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: Object.assign({}, state.features, { topobathy: state.features.topobathy === true && !$('#tbWrap').hidden, lakeContours: state.features.lakeContours === true && !$('#lcWrap').hidden }), vscale: +state.vscale, tour: state.tour, spawn: state.spawn, forceBackup: /[?&]backup=1/.test(location.search), format: $('#fJava').checked ? 'java' : 'bedrock' });
 });
 $('#dlWorld').addEventListener('click', () => { if (lastZip) download(new Blob([lastZip], { type: 'application/octet-stream' }), lastName); });
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }

@@ -344,7 +344,39 @@ function generateWorld(input, opts, log) {
     } else if (k === 2) depth2[i] = Math.min(3.5, 0.5 + dist * 0.35);
     else depth2[i] = Math.min(6, 0.5 + dist * 0.25);
   }
+  // ---------- opt-in: Michigan DNR inland lake maps (depth bands, meters) for lakes and ponds
+  if (input.lakeContours && input.lakeContours.length) {
+    const lc = new Float32Array(G * G); const bands = input.lakeContours.slice().sort((a, b) => a.min - b.min);
+    for (const b of bands) { const v = b.max > b.min ? (b.min + b.max) / 2 : b.min; if (!(v > 0)) continue; for (const ring of b.rings) fillPolygon(lc, G, G, ring.map(([a, c]) => P2(a, c)), v); }
+    let n = 0;
+    for (let i = 0; i < G * G; i++) if (water2[i] === 3 && lc[i] > 0) { depth2[i] = Math.max(0.4, Math.min(lc[i], 0.4 + dShore[i] * 2 * 0.5)); n++; }
+    if (n) log(`Inland lake depths from Michigan DNR maps: ${(n * 4 / 1e4).toFixed(1)} ha`);
+  }
+  // ---------- opt-in: measured lake bottom (USACE/NOAA topobathy lidar, NAVD88 m on the 2 m grid)
+  let hiW = null, hiD = null;
+  const tb = input.topobathy;
+  if (tb && tb.grid && tb.G === G) {
+    // datum check: survey ground points vs. the elevation model on dry land (both should be NAVD88)
+    let off = 0; if (tb.gx && tb.gx.length > 200) {
+      const d = []; for (let k = 0; k < tb.gx.length; k++) { const x = tb.gx[k] | 0, z = tb.gz[k] | 0; if (x < 0 || z < 0 || x >= S || z >= S || water2[(z >> 1) * G + (x >> 1)]) continue; const v = tb.ge[k] - elev[z * S + x]; if (Math.abs(v) < 80) d.push(v); }
+      if (d.length > 100) { d.sort((a, b) => a - b); off = d[d.length >> 1]; if (Math.abs(off) < 0.3) off = 0; }
+    }
+    // fill small survey gaps (surf, murky water) from neighbors, up to ~12 m
+    const g = Float32Array.from(tb.grid);
+    for (let pass = 0; pass < 6; pass++) { const nx = Float32Array.from(g); let ch = 0;
+      for (let z = 1; z < G - 1; z++) for (let x = 1; x < G - 1; x++) { const i = z * G + x; if (g[i] === g[i] || !water2[i]) continue; let sm = 0, c = 0; for (const j of [i - 1, i + 1, i - G, i + G]) if (g[j] === g[j]) { sm += g[j]; c++; } if (c >= 2) { nx[i] = sm / c; ch++; } }
+      g.set(nx); if (!ch) break; }
+    const cover = new Uint8Array(G * G); let n = 0;
+    hiD = new Float32Array(G * G);
+    for (let i = 0; i < G * G; i++) if (water2[i] && g[i] === g[i]) { cover[i] = 1; hiD[i] = Math.max(0.3, surf2[i] - (g[i] - off)); n++; }
+    if (n) {
+      const dIn = distanceTransform(cover, G, G, true); hiW = new Float32Array(G * G);
+      for (let i = 0; i < G * G; i++) if (cover[i]) hiW[i] = Math.min(1, dIn[i] / 15); // ~30 m feather into the standard depth map
+      log(`Measured lake bottom: ${(n * 4 / 1e4).toFixed(1)} ha of water${off ? ` (datum shift ${off.toFixed(1)} m)` : ''}`);
+    } else hiD = null;
+  }
   const depthS = boxBlur(depth2, G, G, 2);
+  if (hiW) { const hs = boxBlur(hiD, G, G, 1); for (let i = 0; i < G * G; i++) if (hiW[i] > 0) depthS[i] = hiW[i] * hs[i] + (1 - hiW[i]) * depthS[i]; }
   // ---------- 1 m columns: top Y, water level, material
   const top = new Int16Array(S * S), wl = new Int16Array(S * S).fill(-999), mat = new Uint16Array(S * S);
   const landDistGreat = great ? distanceTransform(water2.map(v => v === 1 ? 1 : 0), G, G, false) : null; // cells from great lake (land)
@@ -435,15 +467,49 @@ function generateWorld(input, opts, log) {
     // apply: road becomes the ground surface (cut or fill), with half-slabs on .5 steps
     const SLAB = new Map([[B.polished_deepslate, B.road_slab], [B.yellow_concrete, B.road_slab], [B.smooth_stone, B.walk_slab], [B.polished_andesite, B.lot_slab]]);
     const roadY = new Int16Array(S * S).fill(-999); roadSurf = new Float32Array(S * S).fill(NaN);
+    const rsl = new Uint16Array(S * S); // surface block per road pixel
     for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
       const i = z * S + x; let s = rsurf[i]; if (!s || wl[i] !== -999) continue;
       const t = terrY(i); let h = rh[i] === rh[i] ? Math.min(t + 3, Math.max(t - 3, rh[i])) : t;
       if (ctr[i] && s === B.gray_concrete && (((x + z) / 3) | 0) % 2 === 0) s = B.yellow_concrete;
       if (s === B.gray_concrete) s = B.polished_deepslate; // asphalt: full block and slab share one texture
-      const slab = SLAB.get(s);
-      const hq = slab ? Math.round(h * 2) / 2 : Math.round(h); const yf = Math.floor(hq);
-      top[i] = yf; mat[i] = s; roadY[i] = yf; roadSurf[i] = hq;
-      if (hq - yf >= 0.5) ops.add(x, yf + 1, z, slab, 0);
+      rsl[i] = s; roadSurf[i] = SLAB.get(s) ? Math.round(h * 2) / 2 : Math.round(h);
+    }
+    // clean-up: rounding near a half-block boundary leaves small islands (dips and bumps) in otherwise level road.
+    // Merge any small patch into the level that surrounds it.
+    {
+      const seen = new Uint8Array(S * S), stack = [], comp = [];
+      for (let pass = 0; pass < 3; pass++) {
+        seen.fill(0); let merged = 0;
+        for (let i0 = 0; i0 < S * S; i0++) {
+          const L0 = roadSurf[i0]; if (L0 !== L0 || seen[i0]) continue;
+          comp.length = 0; stack.length = 0; stack.push(i0); seen[i0] = 1; const border = new Map(); let big = false;
+          while (stack.length) {
+            const i = stack.pop(); comp.push(i); if (comp.length > 80) big = true;
+            const x = i % S;
+            for (const j of [x > 0 ? i - 1 : -1, x < S - 1 ? i + 1 : -1, i - S, i + S]) {
+              if (j < 0 || j >= S * S) continue; const L = roadSurf[j]; if (L !== L) continue;
+              if (L === L0) { if (!seen[j]) { seen[j] = 1; stack.push(j); } }
+              else border.set(L, (border.get(L) || 0) + 1);
+            }
+          }
+          if (big || !border.size) continue;
+          let tot = 0, bestL = 0, bestN = 0; for (const [L, n] of border) { tot += n; if (n > bestN) { bestN = n; bestL = L; } }
+          const allUp = [...border.keys()].every(L => L > L0), allDown = [...border.keys()].every(L => L < L0);
+          const noNewSteps = [...border.keys()].every(L => Math.abs(L - bestL) <= 0.5), slabOK = Number.isInteger(bestL) || comp.every(i => SLAB.get(rsl[i]));
+          if ((bestN / tot >= 0.6 || allUp || allDown) && noNewSteps && slabOK && Math.abs(bestL - L0) <= 1) {
+            for (const i of comp) roadSurf[i] = SLAB.get(rsl[i]) ? bestL : Math.round(bestL);
+            merged++;
+          }
+        }
+        if (!merged) break;
+      }
+    }
+    for (let i = 0; i < S * S; i++) {
+      const hq = roadSurf[i]; if (hq !== hq) continue;
+      const x = i % S, z = (i / S) | 0, s = rsl[i], slab = SLAB.get(s), yf = Math.floor(hq);
+      top[i] = yf; mat[i] = s; roadY[i] = yf;
+      if (slab && hq - yf >= 0.5) ops.add(x, yf + 1, z, slab, 0);
     }
     // shoulders: taper 3 blocks of ground toward the road so it is not in a trench or on a wall
     let cur = [];
@@ -471,6 +537,7 @@ function generateWorld(input, opts, log) {
       const deck = Math.max(...ends, SEA + 1);
       for (let z = bz0; z <= bz1; z++) for (let x = bx0; x <= bx1; x++) {
         const i = z * S + x; if (!tmp[i]) continue;
+        if (roadSurf[i] === roadSurf[i] && top[i] >= deck) continue; // the road on land already carries this part (keeps its half-slab ramp)
         const y = Math.max(top[i], deck); ops.add(x, y, z, SURF[br.hw] || B.polished_deepslate, 0); roadMask[i] = 1;
         for (let k = 1; k <= 3; k++) ops.add(x, y + k, z, B.air, 0);
         const edge = (x > 0 && !tmp[i - 1]) || (x < S - 1 && !tmp[i + 1]) || (z > 0 && !tmp[i - S]) || (z < S - 1 && !tmp[i + S]);
