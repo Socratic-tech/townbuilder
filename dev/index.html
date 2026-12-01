@@ -821,7 +821,6 @@ function generateWorld(input, opts, log) {
       for (let k = 0; k < n; k++) hgt[k] = a0 + (a1 - a0) * (len ? sd[k] / len : 0);
       for (let j = 0; j < n; j++) if (isFinite(need[j])) for (let k = 0; k < n; k++) { const v = need[j] - GRADE * Math.abs(sd[k] - sd[j]); if (v > hgt[k]) hgt[k] = v; }
       let lifted = false; for (let k = 0; k < n; k++) if (isFinite(need[k]) && hgt[k] > a0 + 2) lifted = true; if (lifted) nOver++;
-      if (globalThis.__dbgBr) console.log('BR', br.hw || 'rail', 'len', len.toFixed(0), 'ends', br.endH.map(v => v.toFixed(1)).join('/'), 'grounded', br.endG.join('/'), 'endV', br.endV.map(v => v.toFixed(1)).join('/'), 'max', Math.max(...hgt).toFixed(1), 'need', isFinite(br.maxNeed) ? br.maxNeed.toFixed(1) : '-', 'at', sm[n >> 1].map(Math.round).join(','));
       // stamp: each deck pixel takes the height of its nearest centerline sample
       const r = br.w / 2 + 0.5, touched = [];
       for (let k = 0; k < n; k++) { const [cx, cz] = sm[k];
@@ -888,15 +887,26 @@ function generateWorld(input, opts, log) {
     for (const f of (input.fema || [])) { if (!f.r || !f.r.length) continue; const ring = f.r.reduce((a, b) => b.length > a.length ? b : a); blds.push({ pts: ring.map(([lo, la]) => PB(la, lo)), cls: f.a.OCC_CLS || 'Unclassified', occ: (f.a.PRIM_OCC || '').toLowerCase(), out: f.a.OUTBLDG, src: 'fema' }); }
     const osmB = [];
     for (const el of osm) { const t = el.tags || {}; if (!t.building || t.building === 'no' || t['building:part']) continue; for (const ring of polysOf(el)) osmB.push({ pts: ring.map(([a, b]) => PB(a, b)), tags: t }); }
-    // match OSM to FEMA by centroid-in-polygon
+    // match OSM to FEMA. Similar sizes: FEMA outline + OSM tags. An OSM building much larger than the FEMA pieces inside it
+    // (downtown towers are often split into several FEMA polygons) wins outright and replaces them.
     const cent = blds.map(b => centroid(b.pts));
+    const areaOf = pts => { let a = 0; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) a += (pts[j][0] + pts[i][0]) * (pts[j][1] - pts[i][1]); return Math.abs(a) / 2; };
+    const fArea = blds.map(b => areaOf(b.pts));
     const grid = new Map(); cent.forEach((c, i) => { const k = ((c[0] / 50) | 0) + ',' + ((c[1] / 50) | 0); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i); });
+    const nearF = (x0, z0, x1, z1) => { const out = []; for (let gx = ((x0 / 50) | 0) - 1; gx <= ((x1 / 50) | 0) + 1; gx++) for (let gz = ((z0 / 50) | 0) - 1; gz <= ((z1 / 50) | 0) + 1; gz++) for (const i of (grid.get(gx + ',' + gz) || [])) out.push(i); return out; };
+    const clsOf = bt => ['commercial', 'retail', 'office', 'hotel', 'supermarket'].includes(bt) ? 'Commercial' : ['industrial', 'warehouse'].includes(bt) ? 'Industrial' : ['school', 'church', 'public', 'civic', 'government'].includes(bt) ? 'Education' : ['barn', 'farm_auxiliary', 'shed', 'greenhouse'].includes(bt) ? 'Agriculture' : 'Residential';
     for (const ob of osmB) {
-      const c = centroid(ob.pts); let hit = false;
-      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (const i of (grid.get((((c[0] / 50) | 0) + dx) + ',' + (((c[1] / 50) | 0) + dz)) || [])) if (pip(cent[i], ob.pts)) { blds[i].osm = ob.tags; hit = true; }
       if (ob.tags.man_made === 'lighthouse') { lighthouses.push({ pts: ob.pts, tags: ob.tags }); continue; }
-      if (!hit) { const bt = ob.tags.building; blds.push({ pts: ob.pts, cls: ['commercial', 'retail', 'office', 'hotel', 'supermarket'].includes(bt) ? 'Commercial' : ['industrial', 'warehouse'].includes(bt) ? 'Industrial' : ['school', 'church', 'public', 'civic', 'government'].includes(bt) ? 'Education' : ['barn', 'farm_auxiliary', 'shed', 'greenhouse'].includes(bt) ? 'Agriculture' : 'Residential', occ: bt, out: ['shed', 'garage', 'garages'].includes(bt), osm: ob.tags, src: 'osm' }); }
+      const c = centroid(ob.pts); let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (const [x, z] of ob.pts) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+      const cands = nearF(x0, z0, x1, z1).filter(i => !blds[i].dead && (pip(cent[i], ob.pts) || pip(c, blds[i].pts)));
+      const oa = areaOf(ob.pts), bt = ob.tags.building;
+      if (!cands.length) { blds.push({ pts: ob.pts, cls: clsOf(bt), occ: bt, out: ['shed', 'garage', 'garages'].includes(bt), osm: ob.tags, src: 'osm' }); continue; }
+      let big = 0, best = cands[0]; for (const i of cands) if (fArea[i] > big) { big = fArea[i]; best = i; }
+      const tallTag = (parseFloat(ob.tags.height) || 0) > 30 || (parseInt(ob.tags['building:levels']) || 0) >= 8;
+      if (oa > 1.8 * big && tallTag) { const cl = blds[best].cls; for (const i of cands) blds[i].dead = true; blds.push({ pts: ob.pts, cls: cl === 'Residential' && bt !== 'yes' ? clsOf(bt) : cl, occ: blds[best].occ || bt, out: false, osm: ob.tags, src: 'osm' }); }
+      else blds[best].osm = ob.tags;
     }
+    for (let i = blds.length - 1; i >= 0; i--) if (blds[i].dead) blds.splice(i, 1);
     for (const el of osm) if (el.type === 'node' && el.tags && el.tags.man_made === 'lighthouse' && el.lat) { const [x, z] = PB(el.lat, el.lon); lighthouses.push({ pts: [[x - 2, z - 2], [x + 2, z - 2], [x + 2, z + 2], [x - 2, z + 2]], tags: el.tags }); }
     const RES_WALL = [B.white_terracotta, B.light_gray_terracotta, B.smooth_sandstone, B.oak_planks, B.birch_planks, B.light_blue_terracotta, B.white_concrete, B.cyan_terracotta];
     const RES_ROOF = [B.deepslate_tiles, B.dark_oak_planks, B.gray_terracotta, B.black_concrete, B.brown_terracotta];
@@ -925,6 +935,8 @@ function generateWorld(input, opts, log) {
       log(squeeze ? `${nTall} tall building(s) shortened to fit under Minecraft's sky limit (heights above 100 m compressed, order kept)` : `${nTall} tall building(s) cut off at Minecraft's sky limit`);
     }
     for (const pl of plans) { if (pl.hcol) renderTower(pl); else renderSimple(pl); nB++; }
+    for (const L of lighthouses) buildLighthouse(L);
+    log(`Buildings: ${nB}${lighthouses.length ? ' + ' + lighthouses.length + ' lighthouse(s)' : ''}${lid ? ` (${nLidar} with lidar-measured heights)` : ''}`);
     function planOne(b) {
       const pts = b.pts; if (pts.length < 3) return false;
       let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
@@ -1336,7 +1348,7 @@ function generateWorld(input, opts, log) {
     files['level.dat'] = opts.gzip(nbtRoot('', level));
     files['townbuilder.json'] = new TextEncoder().encode(JSON.stringify(meta));
   }
-  return { files, meta, preview: { w: pw, h: pw, rgba: prev, scale: PV }, debug: opts.debug ? { roadSurf, top, mat, roadMask, elev, toY, ops, S, slab: [B.road_slab, B.walk_slab, B.lot_slab] } : undefined };
+  return { files, meta, preview: { w: pw, h: pw, rgba: prev, scale: PV }, debug: opts.debug ? { states: STATES, wl, roadSurf, top, mat, roadMask, elev, toY, ops, S, slab: [B.road_slab, B.walk_slab, B.lot_slab] } : undefined };
 }
 
 // ---------------------------------------------------------------- Bedrock writer helpers

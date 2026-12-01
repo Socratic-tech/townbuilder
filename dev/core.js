@@ -618,7 +618,6 @@ function generateWorld(input, opts, log) {
       for (let k = 0; k < n; k++) hgt[k] = a0 + (a1 - a0) * (len ? sd[k] / len : 0);
       for (let j = 0; j < n; j++) if (isFinite(need[j])) for (let k = 0; k < n; k++) { const v = need[j] - GRADE * Math.abs(sd[k] - sd[j]); if (v > hgt[k]) hgt[k] = v; }
       let lifted = false; for (let k = 0; k < n; k++) if (isFinite(need[k]) && hgt[k] > a0 + 2) lifted = true; if (lifted) nOver++;
-      if (globalThis.__dbgBr) console.log('BR', br.hw || 'rail', 'len', len.toFixed(0), 'ends', br.endH.map(v => v.toFixed(1)).join('/'), 'grounded', br.endG.join('/'), 'endV', br.endV.map(v => v.toFixed(1)).join('/'), 'max', Math.max(...hgt).toFixed(1), 'need', isFinite(br.maxNeed) ? br.maxNeed.toFixed(1) : '-', 'at', sm[n >> 1].map(Math.round).join(','));
       // stamp: each deck pixel takes the height of its nearest centerline sample
       const r = br.w / 2 + 0.5, touched = [];
       for (let k = 0; k < n; k++) { const [cx, cz] = sm[k];
@@ -732,8 +731,9 @@ function generateWorld(input, opts, log) {
       for (const pl of plans) { const lim = SKY - pl.base; if (pl.hmax > lim || squeeze && pl.hmax > 100) { nTall++; const f = h => Math.min(lim, squeeze ? Math.round(squeeze(h)) : h); if (pl.hcol) { for (const k of pl.cells) pl.hcol[k] = f(pl.hcol[k]); pl.hmax = f(pl.hmax); } else { const tot = Math.min(lim - 2, f(pl.story * pl.floors)); pl.floors = Math.max(1, Math.floor(tot / pl.story)); pl.hmax = pl.story * pl.floors; } } }
       log(squeeze ? `${nTall} tall building(s) shortened to fit under Minecraft's sky limit (heights above 100 m compressed, order kept)` : `${nTall} tall building(s) cut off at Minecraft's sky limit`);
     }
-    if (globalThis.__dbgPt) { const [px, pz] = globalThis.__dbgPt; globalThis.__dbgOut = plans.filter(pl => px >= pl.x0 && pz >= pl.z0 && px < pl.x0 + pl.w && pz < pl.z0 + pl.h && pl.m[(pz - pl.z0) * pl.w + px - pl.x0]).map(pl => ({ src: pl.b.src, cls: pl.cls, name: (pl.b.osm || {}).name, tower: !!pl.hcol, hmax: pl.hmax, floors: pl.floors, story: pl.story, w: pl.w, h: pl.h, wall: STATES[pl.wall].name, at: pl.hcol ? pl.hcol[(pz - pl.z0) * pl.w + px - pl.x0] : null })); }
     for (const pl of plans) { if (pl.hcol) renderTower(pl); else renderSimple(pl); nB++; }
+    for (const L of lighthouses) buildLighthouse(L);
+    log(`Buildings: ${nB}${lighthouses.length ? ' + ' + lighthouses.length + ' lighthouse(s)' : ''}${lid ? ` (${nLidar} with lidar-measured heights)` : ''}`);
     function planOne(b) {
       const pts = b.pts; if (pts.length < 3) return false;
       let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
