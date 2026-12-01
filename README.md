@@ -23,6 +23,12 @@ Live at **https://socratictech.org/townbuilder/**
 
 Everything runs in the browser; nothing is uploaded anywhere.
 
+## Where it works best
+
+**Great for:** towns, neighborhoods and downtowns in the United States, 1 to 2 km across; places well mapped on OpenStreetMap; lakeshores and riverfronts, especially on the Great Lakes; a city's downtown, built one district at a time.
+
+**Expect less:** outside the US (terrain and streets work, but building heights are estimates and lake depths are missing); a whole city at once (4 km maximum, slow on school laptops); exact replicas (buildings are simplified shapes with empty floors); skyscrapers over about 250 m (shortened or cut off to fit Minecraft); anything underground (tunnels, subways, basements); very tall mountains (squeezed to fit Minecraft's height limit); brand-new construction not yet in the map and government data.
+
 ## Development
 `index.html` is generated: edit `src/core.js` (world generator) and `src/index.src.html` (page), then run `python3 build.py`.
 

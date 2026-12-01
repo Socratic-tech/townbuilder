@@ -32,7 +32,15 @@ a{color:var(--lake)}
 .side{padding:28px 32px 64px;max-width:720px}
 .brand{font-family:"Pixelify Sans",monospace;font-weight:600;font-size:40px;line-height:1.05;letter-spacing:.5px;margin:0 0 8px;color:var(--grass)}
 .brand span{color:var(--lake)}
-.lede{color:var(--muted);margin:0 0 28px;max-width:60ch}
+.lede{color:var(--muted);margin:0 0 18px;max-width:60ch}
+.fit{border-left:4px solid var(--lake);background:var(--lake-soft);border-radius:0 var(--radius) var(--radius) 0;padding:10px 14px;margin:0 0 28px}
+.fit summary{font-weight:700;cursor:pointer;padding:2px 0}
+.fit summary:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+.fit-cols{display:grid;grid-template-columns:1fr;gap:4px 22px;margin-top:6px}
+@media (min-width:1300px){.fit-cols{grid-template-columns:1fr 1fr}}
+.fit h3{font-size:15px;margin:8px 0 4px}
+.fit ul{margin:0;padding-left:18px;font-size:14.5px;line-height:1.45}
+.fit li{margin:3px 0}
 ol.steps{list-style:none;margin:0;padding:0;counter-reset:s}
 ol.steps>li{counter-increment:s;position:relative;padding:0 0 28px 52px;border-left:2px dashed var(--line);margin-left:16px}
 ol.steps>li:last-child{border-left-color:transparent}
@@ -120,6 +128,32 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
   <main class="side">
     <h1 class="brand">Town<span>Builder</span></h1>
     <p class="lede">Make a Minecraft Education world of a real place: true-to-life hills, rivers and Great Lakes depths, real streets, buildings at their measured heights, and an optional guided tour for students. Every block is one meter, and the download opens straight in Minecraft Education.</p>
+    <details class="fit" open>
+      <summary>Where it works best</summary>
+      <div class="fit-cols">
+        <div>
+          <h3>Great for</h3>
+          <ul>
+            <li>Towns, neighborhoods and downtowns in the United States, 1 to 2 km across</li>
+            <li>Places that are well mapped on OpenStreetMap (if your streets and buildings show on the map here, you're set)</li>
+            <li>Lakeshores and riverfronts, especially on the Great Lakes</li>
+            <li>A city's downtown, built one district at a time</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Expect less</h3>
+          <ul>
+            <li>Outside the US: hills and streets still work, but building heights are estimates and lake depths are missing</li>
+            <li>A whole city at once: the largest area is 4 km, and big areas are slow on school laptops</li>
+            <li>Exact replicas: buildings are simplified shapes with empty floors, so famous landmarks may need finishing by hand</li>
+            <li>Skyscrapers over about 250 m, which are shortened or cut off to fit Minecraft</li>
+            <li>Anything underground: tunnels, subways and basements aren't built</li>
+            <li>Mountains: very tall terrain is squeezed to fit Minecraft's height limit</li>
+            <li>Brand-new construction, until it shows up in the map and government data</li>
+          </ul>
+        </div>
+      </div>
+    </details>
     <ol class="steps">
       <li>
         <h2>Choose your area</h2>
