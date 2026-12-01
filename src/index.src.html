@@ -150,6 +150,8 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
         </fieldset>
         <label for="vscale">Hills</label>
         <select id="vscale"><option value="1">True height (1 block = 1 m)</option><option value="1.5">1.5× taller, easier to see</option><option value="2">2× taller</option></select>
+        <label for="towers">Skyscrapers taller than Minecraft allows (about 250 m)</label>
+        <select id="towers"><option value="fit">Shorten only the tallest so they fit, keeping their order</option><option value="cap">Keep true heights and cut off at the sky limit</option></select>
       </li>
       <li>
         <h2>Start point and tour (optional)</h2>
@@ -527,7 +529,7 @@ async function fetchLakeContours(area) {
   return out;
 }
 self.onmessage = async ev => {
-  const { lat, lon, size, name, features, vscale, tour, spawn, forceBackup, format } = ev.data; self.FORCE_BACKUP = !!forceBackup;
+  const { lat, lon, size, name, features, vscale, towers, tour, spawn, forceBackup, format, keep } = ev.data; self.FORCE_BACKUP = !!forceBackup;
   try {
     const area = C.makeArea(lat, lon, size);
     const lakes = C.nearGreatLake(lat, lon);
@@ -547,7 +549,8 @@ self.onmessage = async ev => {
     P.elev = 1; P.data = 1; prog();
     log('Building the world…');
     P.lid = 1; P.tb = 1; prog();
-    const res = C.generateWorld({ area, elev, bathy, osm, fema, canopy, tour, lidar, spawn, topobathy, lakeContours }, { name, features, vscale, format: format === 'java' ? 'java' : 'bedrock', seed: Math.floor(lat * 1e4) ^ Math.floor(lon * 1e4), zlib: b => fflate.zlibSync(b, { level: 5 }), gzip: b => fflate.gzipSync(b), deflateRaw: b => fflate.deflateSync(b, { level: 6 }), progress: f => { P.gen = f; prog(); } }, log);
+    if (keep) post('inputs', { inputs: { area, elev: Float32Array.from(elev), bathy, osm, fema, canopy, tour, lidar, spawn, topobathy, lakeContours } }); // test switch (?keep=1): hand the downloads to the page
+    const res = C.generateWorld({ area, elev, bathy, osm, fema, canopy, tour, lidar, spawn, topobathy, lakeContours }, { name, features, vscale, towers, format: format === 'java' ? 'java' : 'bedrock', seed: Math.floor(lat * 1e4) ^ Math.floor(lon * 1e4), zlib: b => fflate.zlibSync(b, { level: 5 }), gzip: b => fflate.gzipSync(b), deflateRaw: b => fflate.deflateSync(b, { level: 6 }), progress: f => { P.gen = f; prog(); } }, log);
     log('Packing the download…');
     const folder = name.replace(/[^\w\- ]+/g, '').trim() || 'My Town'; const z = {};
     if (format === 'java') { for (const [p, d] of Object.entries(res.files)) z[folder + '/' + p] = [d, { level: /\.mca$/.test(p) ? 0 : 6 }]; }
@@ -562,7 +565,7 @@ self.onmessage = async ev => {
 const C = window.TownCore;
 const $ = s => document.querySelector(s);
 const store = { get(k, d) { try { const v = localStorage.getItem('tb_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('tb_' + k, JSON.stringify(v)); } catch (e) {} } };
-let state = Object.assign({ lat: 42.4030, lon: -86.2760, zoom: 14, size: 2048, name: 'My Town', tour: [], spawn: null, vscale: '1', features: { roads: true, buildings: true, trees: true, signs: true } }, store.get('state', {}));
+let state = Object.assign({ lat: 42.4030, lon: -86.2760, zoom: 14, size: 2048, name: 'My Town', tour: [], spawn: null, vscale: '1', towers: 'fit', features: { roads: true, buildings: true, trees: true, signs: true } }, store.get('state', {}));
 const save = () => store.set('state', state);
 // ---------- map
 const map = L.map('map', { zoomControl: true }).setView([state.lat, state.lon], state.zoom);
@@ -608,6 +611,7 @@ document.querySelectorAll('#sizeSeg button').forEach(b => { b.setAttribute('aria
 for (const [id, k] of [['#fRoads', 'roads'], ['#fBuildings', 'buildings'], ['#fTrees', 'trees'], ['#fSigns', 'signs'], ['#fHeights', 'heights']]) { const el = $(id); el.checked = state.features[k] !== false; el.addEventListener('change', () => { state.features[k] = el.checked; save(); }); }
 for (const [id, k] of [['#fTopobathy', 'topobathy'], ['#fLakeContours', 'lakeContours']]) { const el = $(id); el.checked = state.features[k] === true; el.addEventListener('change', () => { state.features[k] = el.checked; save(); }); } // opt-in: off unless chosen
 $('#vscale').value = state.vscale; $('#vscale').addEventListener('change', e => { state.vscale = e.target.value; save(); });
+$('#towers').value = state.towers || 'fit'; $('#towers').addEventListener('change', e => { state.towers = e.target.value; save(); });
 // ---------- tour
 // one click mode at a time: null, 'tour' or 'spawn'
 let mode = null; const pins = L.layerGroup().addTo(map); let spawnPin = null;
@@ -703,6 +707,7 @@ $('#build').addEventListener('click', () => {
   w.onmessage = ev => {
     const d = ev.data;
     if (d.type === 'log') addLog($('#log'), d.m);
+    if (d.type === 'inputs') window.__tbInputs = d.inputs;
     if (d.type === 'progress') { frac = Math.max(frac, d.f); $('#bar').style.width = Math.round(d.f * 100) + '%'; }
     if (d.type === 'error') { stopTimer('Stopped. See the message below.'); addLog($('#log'), d.m, true); $('#build').disabled = false; $('#build').textContent = 'Build world'; w.terminate(); }
     if (d.type === 'done') {
@@ -718,7 +723,7 @@ $('#build').addEventListener('click', () => {
       download(new Blob([d.zip], { type: 'application/octet-stream' }), lastName);
     }
   };
-  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: Object.assign({}, state.features, { topobathy: state.features.topobathy === true && !$('#tbWrap').hidden, lakeContours: state.features.lakeContours === true && !$('#lcWrap').hidden }), vscale: +state.vscale, tour: state.tour, spawn: state.spawn, forceBackup: /[?&]backup=1/.test(location.search), format: $('#fJava').checked ? 'java' : 'bedrock' });
+  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: Object.assign({}, state.features, { topobathy: state.features.topobathy === true && !$('#tbWrap').hidden, lakeContours: state.features.lakeContours === true && !$('#lcWrap').hidden }), vscale: +state.vscale, towers: state.towers || 'fit', tour: state.tour, spawn: state.spawn, forceBackup: /[?&]backup=1/.test(location.search), keep: /[?&]keep=1/.test(location.search), format: $('#fJava').checked ? 'java' : 'bedrock' });
 });
 $('#dlWorld').addEventListener('click', () => { if (lastZip) download(new Blob([lastZip], { type: 'application/octet-stream' }), lastName); });
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
