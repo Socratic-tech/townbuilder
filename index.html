@@ -146,7 +146,7 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
           <legend>Lake bottoms</legend>
           <p class="step-note" id="bottomNote">Lake depths come from NOAA's Great Lakes depth map, which shows the general shape of the bottom (about one reading every 90 m).</p>
           <label id="tbWrap"><input type="checkbox" id="fTopobathy"> <span>Measured shoreline bottom: sandbars, harbor and river channels from Army Corps and NOAA airborne lidar (1 m detail, out to about 1 km from shore). Adds 1–3 minutes.</span></label>
-          <label id="lcWrap"><input type="checkbox" id="fLakeContours"> <span>Michigan inland lake depths from DNR lake maps (surveyed 1929–1980, so expect some change since).</span></label>
+          <label id="lcWrap"><input type="checkbox" id="fLakeContours"> <span>Michigan inland lake depths from DNR lake maps (many surveyed decades ago, so expect some change since).</span></label>
         </fieldset>
         <label for="vscale">Hills</label>
         <select id="vscale"><option value="1">True height (1 block = 1 m)</option><option value="1.5">1.5× taller, easier to see</option><option value="2">2× taller</option></select>
@@ -1688,22 +1688,28 @@ async function fetchTopobathy(area, report) {
   if (!used.length) throw new Error('the shoreline survey has no lake-bottom points in this area');
   return { grid, G, gx: Float32Array.from(gx), gz: Float32Array.from(gz), ge: Float32Array.from(ge), surveys: used };
 }
-// Opt-in (Michigan): inland lake depth maps — Michigan DNR Inland Lake Contours (State of Michigan open GIS data).
-const MI_HYDRO = 'https://gisago.mcgi.state.mi.us/arcgis/rest/services/OpenData/hydro/MapServer';
+// Opt-in (Michigan): inland lake depth maps — Michigan DNR / IFR Inland Lake Contours (ArcGIS Online, CORS-enabled).
+// Each contour is a closed line at MinDepth (feet). Inside a contour the bottom lies between it and the next deeper one.
+const MI_CONTOURS = 'https://services3.arcgis.com/Jdnp1TjADvSDxMAX/arcgis/rest/services/DNRHydrologyOPENDATA/FeatureServer/1';
 async function fetchLakeContours(area) {
-  const info = await retry(async () => (await fetch(MI_HYDRO + '?f=json')).json(), 2, 'Michigan lake maps');
-  const lyr = (info.layers || []).find(l => /lake.*contour/i.test(l.name)); if (!lyr) throw new Error('lake contour layer not found');
-  const [s0, w0, n0, e0] = area.bboxLL; const out = []; let offset = 0;
+  const [s0, w0, n0, e0] = area.bboxLL; const feats = []; let offset = 0;
   for (let page = 0; page < 40; page++) {
-    const u = `${MI_HYDRO}/${lyr.id}/query?where=1%3D1&geometry=${w0},${s0},${e0},${n0}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&returnGeometry=true&outSR=4326&f=json&resultOffset=${offset}&resultRecordCount=500`;
+    const u = `${MI_CONTOURS}/query?where=1%3D1&geometry=${w0},${s0},${e0},${n0}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=MinDepth,Name,NewKey&returnGeometry=true&outSR=4326&f=json&resultOffset=${offset}&resultRecordCount=2000`;
     const j = await retry(async () => { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); const d = await r.json(); if (d.error) throw new Error(d.error.message || 'query error'); return d; }, 3, 'Michigan lake maps');
-    for (const f of j.features || []) {
-      const a = {}; for (const k in f.attributes) a[k.toUpperCase()] = f.attributes[k];
-      let lo = +a.MIN_DEPTH, hi = +a.MAX_DEPTH; if (!isFinite(lo) && isFinite(+a.DEPTH)) lo = hi = +a.DEPTH; if (!isFinite(lo)) continue; if (!isFinite(hi)) hi = lo;
-      const rings = (f.geometry && f.geometry.rings || []).map(r => r.map(([x, y]) => [y, x])); if (!rings.length) continue;
-      out.push({ min: lo, max: hi, lake: a.LAKE || '', rings });
+    const f = j.features || []; feats.push(...f);
+    if (!j.exceededTransferLimit || !f.length) break; offset += f.length;
+  }
+  const byLake = new Map();
+  for (const f of feats) { const a = f.attributes || {}, d = +a.MinDepth; if (!isFinite(d)) continue; const k = a.NewKey || a.Name || '?'; if (!byLake.has(k)) byLake.set(k, []); byLake.get(k).push({ d, name: a.Name || '', paths: (f.geometry && (f.geometry.paths || f.geometry.rings)) || [] }); }
+  const FT = 0.3048, out = [];
+  for (const list of byLake.values()) {
+    const levels = [...new Set(list.map(c => c.d))].sort((x, y) => x - y);
+    for (const c of list) {
+      if (c.d < 0) continue; // the 0 ft line is the shoreline: inside it the bottom is between 0 and the first contour
+      const k = levels.indexOf(c.d), next = k + 1 < levels.length ? levels[k + 1] : c.d + (k > 0 ? (c.d - levels[k - 1]) / 2 : 2);
+      const rings = c.paths.filter(p => p.length > 2).map(p => p.map(([x, y]) => [y, x])); if (!rings.length) continue;
+      out.push({ min: c.d * FT, max: next * FT, lake: c.name, rings });
     }
-    if (!j.exceededTransferLimit || !(j.features || []).length) break; offset += (j.features || []).length;
   }
   return out;
 }
