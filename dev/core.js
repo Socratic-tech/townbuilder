@@ -721,6 +721,7 @@ function generateWorld(input, opts, log) {
       for (const pl of plans) { const lim = SKY - pl.base; if (pl.hmax > lim || squeeze && pl.hmax > 100) { nTall++; const f = h => Math.min(lim, squeeze ? Math.round(squeeze(h)) : h); if (pl.hcol) { for (const k of pl.cells) pl.hcol[k] = f(pl.hcol[k]); pl.hmax = f(pl.hmax); } else { const tot = Math.min(lim - 2, f(pl.story * pl.floors)); pl.floors = Math.max(1, Math.floor(tot / pl.story)); pl.hmax = pl.story * pl.floors; } } }
       log(squeeze ? `${nTall} tall building(s) shortened to fit under Minecraft's sky limit (heights above 100 m compressed, order kept)` : `${nTall} tall building(s) cut off at Minecraft's sky limit`);
     }
+    if (globalThis.__dbgPt) { const [px, pz] = globalThis.__dbgPt; globalThis.__dbgOut = plans.filter(pl => px >= pl.x0 && pz >= pl.z0 && px < pl.x0 + pl.w && pz < pl.z0 + pl.h && pl.m[(pz - pl.z0) * pl.w + px - pl.x0]).map(pl => ({ src: pl.b.src, cls: pl.cls, name: (pl.b.osm || {}).name, tower: !!pl.hcol, hmax: pl.hmax, floors: pl.floors, story: pl.story, w: pl.w, h: pl.h, wall: STATES[pl.wall].name, at: pl.hcol ? pl.hcol[(pz - pl.z0) * pl.w + px - pl.x0] : null })); }
     for (const pl of plans) { if (pl.hcol) renderTower(pl); else renderSimple(pl); nB++; }
     function planOne(b) {
       const pts = b.pts; if (pts.length < 3) return false;
