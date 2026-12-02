@@ -935,6 +935,12 @@ function generateWorld(input, opts, log) {
           const roofed = lowFrac < 0.12 && vals[Math.floor(vals.length * 0.5)] > 12; // a dome: the lidar sees a roof over the middle
           if ((stadiumTag && !roofed) || (lowFrac > 0.3 && q90 > 8 && area > 10000)) {
             pl.stands = rh.hc; pl.hmax = Math.ceil(q90); pl.wall = look.wall || pick([B.bricks, B.light_gray_concrete, B.stone_bricks, B.smooth_sandstone], 3); nLidar++; return pl; } }
+        else if (stadiumTag && !lid) { // no lidar here: a ring of stands rising toward the rim, unless the ground itself is a bowl
+          const dIn = distanceTransform(m, w, h, true); let maxD = 0; for (const k of cells) if (dIn[k] > maxD) maxD = dIn[k];
+          let rim = 0, mid = 0, nr = 0, nm = 0; for (const k of cells) { const gi = ((k / w | 0) + z0) * S + (k % w) + x0; if (dIn[k] < maxD * 0.2) { rim += top[gi]; nr++; } else if (dIn[k] > maxD * 0.7) { mid += top[gi]; nm++; } }
+          const bowl = nr && nm && rim / nr - mid / nm > 5, st = new Float32Array(w * h), ring = Math.max(6, maxD * 0.45);
+          if (!bowl) for (const k of cells) if (dIn[k] < ring) st[k] = 4 + (1 - dIn[k] / ring) * Math.min(30, 6 + maxD * 0.4);
+          pl.stands = st; pl.hmax = 36; pl.wall = look.wall || pick([B.bricks, B.light_gray_concrete, B.stone_bricks], 3); return pl; }
       }
       const hc = columnHeights(pl, o);
       if (hc) { pl.hcol = hc.hcol; pl.hmax = hc.hmax; pl.story = 4;
@@ -1012,14 +1018,14 @@ function generateWorld(input, opts, log) {
           if (cx < 0 || cz < 0 || cx >= lid.C8 || cz >= lid.C8) continue; const c = cz * lid.C8 + cx;
           for (let k = lid.start[c]; k < lid.start[c + 1]; k++) { const i = lid.idx[k]; const lx = (lid.L.x[i] | 0) - x0, lz = (lid.L.z[i] | 0) - z0; if (lx < 0 || lz < 0 || lx >= w || lz >= h || !m[lz * w + lx]) continue; const j = (lz >> 1) * w2 + (lx >> 1); (bk[j] || (bk[j] = [])).push(lid.h[i]); np++; }
         }
-        if (np >= Math.max(20, area * 0.2)) {
+        if (np >= (raw ? 20 : Math.max(20, area * 0.2))) {
           const in2 = new Uint8Array(w2 * h2); for (const k of cells) in2[((k / w | 0) >> 1) * w2 + ((k % w) >> 1)] = 1;
           let g = new Float32Array(w2 * h2).fill(NaN);
           for (let j = 0; j < w2 * h2; j++) if (bk[j] && bk[j].length >= 2) { const a = bk[j].sort((p, q) => p - q); g[j] = a[Math.floor(a.length * 0.75)]; }
           for (let pass = 0; pass < 12; pass++) { let ch = 0; const nx = Float32Array.from(g); for (let j = 0; j < w2 * h2; j++) { if (!in2[j] || g[j] === g[j]) continue; const x = j % w2; let sm = 0, c = 0; for (const t of [x > 0 ? j - 1 : -1, x < w2 - 1 ? j + 1 : -1, j - w2, j + w2]) if (t >= 0 && t < w2 * h2 && g[t] === g[t]) { sm += g[t]; c++; } if (c) { nx[j] = sm / c; ch++; } } g = nx; if (!ch) break; }
           const med = Float32Array.from(g); // 3x3 median inside the footprint
           for (let j = 0; j < w2 * h2; j++) { if (!in2[j]) continue; const x = j % w2, z = (j / w2) | 0, a = []; for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, zz = z + dz; if (xx >= 0 && zz >= 0 && xx < w2 && zz < h2 && in2[zz * w2 + xx] && g[zz * w2 + xx] === g[zz * w2 + xx]) a.push(g[zz * w2 + xx]); } if (a.length) { a.sort((p, q) => p - q); med[j] = a[a.length >> 1]; } }
-          hc = new Float32Array(w * h); for (const k of cells) { const v = med[((k / w | 0) >> 1) * w2 + ((k % w) >> 1)]; hc[k] = v === v ? Math.max(0, v) : own; }
+          hc = new Float32Array(w * h); for (const k of cells) { const v = med[((k / w | 0) >> 1) * w2 + ((k % w) >> 1)]; hc[k] = v === v ? Math.max(0, v) : raw ? 0 : own; } // raw (stadiums): unseen = open ground
           src = 'lidar';
         }
       }
