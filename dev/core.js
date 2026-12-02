@@ -1062,12 +1062,13 @@ function generateWorld(input, opts, log) {
       // rim height: the median of the outermost ring (dug-in bowls: about street level; raised stands: the top row)
       const ring = []; for (const k of cells) { const lx = k % w, lz = (k / w) | 0; if (!inside(lx - 1, lz) || !inside(lx + 1, lz) || !inside(lx, lz - 1) || !inside(lx, lz + 1)) ring.push(absT(k)); }
       ring.sort((p, q) => p - q); const rimY = ring.length ? ring[ring.length >> 1] : 0;
+      let floorY = 999; for (const k of cells) if (wl[((k / w | 0) + z0) * S + (k % w) + x0] === -999) floorY = Math.min(floorY, gOf(k));
       const struct = new Uint8Array(w * h); for (const k of cells) if (Hb(k) && absT(k) > rimY + 5) struct[k] = 1;
       for (let pass = 0; pass < 2; pass++) for (const k of cells) if (struct[k]) { const lx = k % w, lz = (k / w) | 0; let n = 0; for (const [a, b] of [[lx - 1, lz], [lx + 1, lz], [lx, lz - 1], [lx, lz + 1]]) if (inside(a, b) && struct[b * w + a]) n++; if (n < 2) struct[k] = 0; } // drop lidar specks
       for (const k of cells) {
         const lx = k % w, lz = (k / w) | 0, X = lx + x0, Z = lz + z0, gi = Z * S + X; if (wl[gi] !== -999) continue;
         const H = Hb(k), g = top[gi];
-        if (!H) { if (!roadMask[gi]) mat[gi] = B.smooth_stone; continue; } // seats laid on the ground of the bowl (the field is painted green later)
+        if (!H) { if (!roadMask[gi]) mat[gi] = g <= floorY + 1 ? B.grass_block : B.smooth_stone; continue; } // the floor of the bowl is turf (lines painted later); higher open ground is seating laid on the slope
         bldMask[gi] = 1;
         const nbK = [[lx - 1, lz], [lx + 1, lz], [lx, lz - 1], [lx, lz + 1]].map(([a, b]) => inside(a, b) ? b * w + a : -1);
         const outer = nbK.some(j => j < 0), T = g + H;
