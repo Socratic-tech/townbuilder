@@ -1164,10 +1164,10 @@ function generateWorld(input, opts, log) {
   }
   // ---------- chunk contents (shared by the Java and Bedrock writers)
   const files = {}; const name = opts.name || 'My Town';
-  function chunkSections(cx, cz) {
+  function chunkSections(cx, cz, dry) { // dry: the drained twin (same blocks, no lake or river water)
     let ymax = -64, ymin = 400;
     const tops = new Int16Array(256), wls = new Int16Array(256), mats = new Uint16Array(256);
-    for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) { const i = (cz * 16 + z) * S + cx * 16 + x; const k = z * 16 + x; tops[k] = top[i]; wls[k] = wl[i]; mats[k] = mat[i]; ymax = Math.max(ymax, top[i], wl[i]); ymin = Math.min(ymin, top[i]); }
+    for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) { const i = (cz * 16 + z) * S + cx * 16 + x; const k = z * 16 + x; tops[k] = top[i]; wls[k] = dry ? -999 : wl[i]; mats[k] = mat[i]; ymax = Math.max(ymax, top[i], wls[k]); ymin = Math.min(ymin, top[i]); }
     const L = ops.lists[cz * NC + cx];
     if (L) for (let k = 0; k < L.n; k += 2) { const y = (L.a[k] >> 8) - 64; if (y > ymax) ymax = y; }
     const secTop = Math.min(19, ymax >> 4);
@@ -1195,9 +1195,12 @@ function generateWorld(input, opts, log) {
       const li = ((y - sy * 16) * 16 + lz) * 16 + lx, cur = a[li];
       if (mode === 0 || (mode === 1 && cur === B.air) || (mode === 2 && (cur === B.air || cur === B.water))) a[li] = s;
     }
-    return { arrs, ents: ops.ents.get(cz * NC + cx) || [] };
+    const ents = ops.ents.get(cz * NC + cx) || [];
+    return { arrs, ents: dry ? ents.map(e => Object.assign({}, e, { x: e.x + TWIN_OFF })) : ents };
   }
-  const meta = { name, size: S, spawn, spawnFrom, water: waterNote, tour, greatLake: great ? great.name : null, refElev: ref, vscale: vs, seaY: SEA, counts: { buildings: nB, trees: nT, signs: nS, lidarHeights: nLidar }, area: { lat: area.lat, lon: area.lon, size: S, zone: area.zone, E0: area.E0, N1: area.N1 } };
+  const TWIN = !!opts.dryTwin, TWIN_OFFC = NC + 4, TWIN_OFF = TWIN_OFFC * 16; // drained copy, 64 blocks east of the real town
+  if (TWIN) log(`Drained copy of the town added ${TWIN_OFF} blocks east (switch in the game with /function water/toggle)`);
+  const meta = { name, size: S, spawn, spawnFrom, water: waterNote, twin: TWIN ? { off: TWIN_OFF } : null, tour, greatLake: great ? great.name : null, refElev: ref, vscale: vs, seaY: SEA, counts: { buildings: nB, trees: nT, signs: nS, lidarHeights: nLidar }, area: { lat: area.lat, lon: area.lon, size: S, zone: area.zone, E0: area.E0, N1: area.N1 } };
   log('Writing chunks…');
   if (opts.format === 'java') writeJava(); else writeBedrockWorld();
   // ---------- Bedrock (.mcworld contents): LevelDB written directly, same layout Chunker produces
@@ -1205,9 +1208,10 @@ function generateWorld(input, opts, log) {
     // units in key order: each chunk's records share an 8-byte prefix; "digp" actor-list keys (empty) sort among them
     const units = [];
     const le = (cx, cz) => { const k = new Uint8Array(8); const d = new DataView(k.buffer); d.setInt32(0, cx, true); d.setInt32(4, cz, true); return k; };
-    for (let cz = 0; cz < NC; cz++) for (let cx = 0; cx < NC; cx++) {
-      units.push({ k: le(cx, cz), cx, cz });
-      const dk = new Uint8Array(12); dk.set([0x64, 0x69, 0x67, 0x70]); dk.set(le(cx, cz), 4); units.push({ k: dk, digp: true });
+    for (const dry of TWIN ? [false, true] : [false]) for (let cz = 0; cz < NC; cz++) for (let cx = 0; cx < NC; cx++) {
+      const gx = cx + (dry ? TWIN_OFFC : 0);
+      units.push({ k: le(gx, cz), cx, cz, gx, dry });
+      const dk = new Uint8Array(12); dk.set([0x64, 0x69, 0x67, 0x70]); dk.set(le(gx, cz), 4); units.push({ k: dk, digp: true });
     }
     units.sort((a, b) => cmpBytes(a.k, b.k));
     const sst = new SSTWriter(opts.deflateRaw);
@@ -1215,14 +1219,14 @@ function generateWorld(input, opts, log) {
     for (const u of units) {
       if (u.digp) { sst.add(u.k, EMPTY); continue; }
       const cx = u.cx, cz = u.cz;
-      const { arrs, ents } = chunkSections(cx, cz);
-      const base = new Uint8Array(8); const dv = new DataView(base.buffer); dv.setInt32(0, cx, true); dv.setInt32(4, cz, true);
+      const { arrs, ents } = chunkSections(cx, cz, u.dry);
+      const base = new Uint8Array(8); const dv = new DataView(base.buffer); dv.setInt32(0, u.gx, true); dv.setInt32(4, cz, true);
       const key = (tag, y) => { const k = new Uint8Array(y === undefined ? 9 : 10); k.set(base); k[8] = tag; if (y !== undefined) k[9] = y & 255; return k; };
       const entries = [[key(0x2b), DATA3D], [key(0x2c), Uint8Array.of(0x28)], [key(0x31), bedrockSigns(ents)], [key(0x3d), Uint8Array.of(0)], [key(0x40), Uint8Array.of(0, 5)], [key(0x76), Uint8Array.of(7)]];
       for (const [sy, a] of arrs) { const v = encodeSubchunk(sy, a); if (v) entries.push([key(0x2f, sy), v]); }
       entries.sort((p, q) => cmpBytes(p[0], q[0]));
       for (const [k, v] of entries) sst.add(k, v);
-      if (++done % 256 === 0 && opts.progress) opts.progress(done / (NC * NC));
+      if (++done % 256 === 0 && opts.progress) opts.progress(done / (NC * NC * (TWIN ? 2 : 1)));
     }
     const { ldb, smallest, largest, lastSeq } = sst.finish();
     files['db/000005.ldb'] = ldb;
@@ -1231,27 +1235,28 @@ function generateWorld(input, opts, log) {
     files['db/CURRENT'] = new TextEncoder().encode('MANIFEST-000002\n');
     files['level.dat'] = patchBedrockLevel(b64bytes(LEVEL_TEMPLATE), meta);
     files['levelname.txt'] = new TextEncoder().encode(name);
-    if (tour.length) for (const [p, t] of Object.entries(makeTourPack(meta, 7))) files[p] = new TextEncoder().encode(t);
+    if (tour.length || TWIN) for (const [p, t] of Object.entries(makeTourPack(meta, 7))) files[p] = new TextEncoder().encode(t);
     if (opts.progress) opts.progress(1);
   }
   // ---------- Java (Anvil region files) for people who want Java Edition
   function writeJava() {
-    const NR = Math.ceil(NC / 32);
+    const NCX = TWIN ? TWIN_OFFC + NC : NC, NRX = Math.ceil(NCX / 32), NR = Math.ceil(NC / 32);
     const BIOME = nb.comp({ palette: nb.list('string', [nb.str('minecraft:plains')]) });
     const DV = 3837;
     let written = 0;
-    for (let rz = 0; rz < NR; rz++) for (let rx = 0; rx < NR; rx++) {
+    for (let rz = 0; rz < NR; rz++) for (let rx = 0; rx < NRX; rx++) {
       const chunks = [];
       for (let lz = 0; lz < 32; lz++) for (let lx = 0; lx < 32; lx++) {
-        const cx = rx * 32 + lx, cz = rz * 32 + lz; if (cx >= NC || cz >= NC) continue;
-        chunks.push({ idx: lz * 32 + lx, data: opts.zlib(javaChunk(cx, cz)) });
+        const gx = rx * 32 + lx, cz = rz * 32 + lz; if (cz >= NC) continue;
+        const dry = gx >= NC, cx = dry ? gx - TWIN_OFFC : gx; if (cx < 0 || cx >= NC || (dry && !TWIN)) continue;
+        chunks.push({ idx: lz * 32 + lx, data: opts.zlib(javaChunk(cx, cz, dry)) });
         written++;
       }
-      files[`region/r.${rx}.${rz}.mca`] = regionFile(chunks);
-      if (opts.progress) opts.progress(written / (NC * NC));
+      if (chunks.length) files[`region/r.${rx}.${rz}.mca`] = regionFile(chunks);
+      if (opts.progress) opts.progress(written / (NC * NC * (TWIN ? 2 : 1)));
     }
-    function javaChunk(cx, cz) {
-      const { arrs, ents } = chunkSections(cx, cz); const sections = [];
+    function javaChunk(cx, cz, dry) {
+      const { arrs, ents } = chunkSections(cx, cz, dry); const sections = [];
       for (const sy of [...arrs.keys()].sort((p, q) => p - q)) {
         const a = arrs.get(sy); let pal, data = null;
         if (a === 'stone') pal = [B.stone];
@@ -1267,7 +1272,7 @@ function generateWorld(input, opts, log) {
       }
       const je = ents.map(e => nb.comp(Object.assign({ x: nb.int(e.x), y: nb.int(e.y), z: nb.int(e.z), keepPacked: nb.byte(0) }, e.data)));
       return nbtRoot('', nb.comp({
-        DataVersion: nb.int(DV), xPos: nb.int(cx), zPos: nb.int(cz), yPos: nb.int(-4), Status: nb.str('minecraft:full'), LastUpdate: nb.long(0), InhabitedTime: nb.long(0),
+        DataVersion: nb.int(DV), xPos: nb.int(cx + (dry ? TWIN_OFFC : 0)), zPos: nb.int(cz), yPos: nb.int(-4), Status: nb.str('minecraft:full'), LastUpdate: nb.long(0), InhabitedTime: nb.long(0),
         sections: nb.list('compound', sections), block_entities: nb.list('compound', je), Heightmaps: nb.comp({}), isLightOn: nb.byte(0),
         fluid_ticks: nb.list('compound', []), block_ticks: nb.list('compound', []), PostProcessing: nb.list('list', []), structures: nb.comp({ References: nb.comp({}), starts: nb.comp({}) }),
       }));
@@ -1523,7 +1528,7 @@ function makeTourPack(meta, seed) {
   // returns {files:{path:string}, packId}
   const r = rng(seed || 99); const hid = uuid4(r), mid = uuid4(r); const files = {};
   const tour = meta.tour || []; const P = 'behavior_packs/town_tour/';
-  files[P + 'manifest.json'] = JSON.stringify({ format_version: 2, header: { name: meta.name + ' Tour', description: 'Guided tour made with Town Builder', uuid: hid, version: [1, 0, 0], min_engine_version: [1, 20, 0] }, modules: [{ type: 'data', uuid: mid, version: [1, 0, 0] }] }, null, 2);
+  files[P + 'manifest.json'] = JSON.stringify({ format_version: 2, header: { name: meta.name + ' Tour', description: 'Guided tour and water switch made with Town Builder', uuid: hid, version: [1, 0, 0], min_engine_version: [1, 20, 0] }, modules: [{ type: 'data', uuid: mid, version: [1, 0, 0] }] }, null, 2);
   const clean = s => String(s || '').replace(/[\u0000-\u001f]/g, m => m === '\n' ? '\n' : ' ');
   const nm = s => `Stop ${s.n}: ${clean(s.title).slice(0, 28) || 'Tour stop'}`.replace(/"/g, "'");
   const tp = (s, who) => `tp ${who} ${s.x + 2} ${s.y} ${s.z} facing ${s.x} ${s.y + 1} ${s.z}`;
@@ -1545,7 +1550,27 @@ function makeTourPack(meta, seed) {
   }
   if (tour.length) files[F + 'tour/start.mcfunction'] = tp(tour[0], '@a') + `\ntellraw @a {"rawtext":[{"text":"§6Welcome to the ${meta.name} tour!§r Talk to each guide, then press the button to go to the next stop."}]}\n`;
   files[F + 'tour/reset.mcfunction'] = 'kill @e[type=npc,tag=towntour]\nscoreboard players reset #init towntour\n';
-  files[F + 'tour/help.mcfunction'] = `tellraw @s {"rawtext":[{"text":"§6${meta.name}:§r /function tour/start · /function tour/stop1…stop${tour.length || 1} · /function tour/reset (respawn guides)"}]}\n`;
+  files[F + 'tour/help.mcfunction'] = `tellraw @s {"rawtext":[{"text":"§6${meta.name}:§r ${tour.length ? `/function tour/start · /function tour/stop1…stop${tour.length} · /function tour/reset (respawn guides)` : ''}${meta.twin ? ' · /function water/toggle (drain or refill the lakes and rivers) · /function water/toggle_all (everyone)' : ''}"}]}\n`;
+  if (meta.twin) { // the drained twin sits OFF blocks east: switching = same spot in the other copy, with slow falling in case you were over water
+    const S = meta.size, OFF = meta.twin.off, inDry = `x=${OFF},y=-64,z=0,dx=${S - 1},dy=383,dz=${S - 1}`;
+    files[F + 'water/toggle.mcfunction'] = ['tag @s remove tb_dry', `tag @s[${inDry}] add tb_dry`, 'effect @s slow_falling 8 0 true',
+      `tellraw @s[tag=!tb_dry] {"rawtext":[{"text":"§bWater drained.§r Every lake and river is empty so you can see the land underneath. Run it again to bring the water back."}]}`,
+      `tellraw @s[tag=tb_dry] {"rawtext":[{"text":"§bWater is back.§r"}]}`,
+      `tp @s[tag=!tb_dry] ~${OFF} ~ ~`, `tp @s[tag=tb_dry] ~-${OFF} ~ ~`, 'tag @s remove tb_dry'].join('\n') + '\n';
+    files[F + 'water/toggle_all.mcfunction'] = 'execute as @a at @s run function water/toggle\n';
+    files[F + 'water/drain.mcfunction'] = `execute as @s[${inDry.replace(`x=${OFF}`, 'x=0')}] at @s run function water/toggle\n`;
+    files[F + 'water/fill.mcfunction'] = `execute as @s[${inDry}] at @s run function water/toggle\n`;
+    const [sx, sy, sz] = meta.spawn, WN = 'Water switch';
+    scenes.push({ scene_tag: 'tb_water', npc_name: { rawtext: [{ text: WN }] }, text: { rawtext: [{ text: 'This switch drains every lake and river in the world so you can see the shape of the land underneath. Press it again to bring the water back.\n\nYou can also type /function water/toggle' }] },
+      buttons: [{ name: 'Switch the water', commands: ['/execute as @initiator at @s run function water/toggle'] }] });
+    for (const [k, ox] of [['', 0], ['_dry', OFF]]) {
+      setup.push(`schedule on_area_loaded add ${sx + 2 + ox - 1} ${sy - 1} ${sz - 1} ${sx + 2 + ox + 1} ${sy + 1} ${sz + 1} water/npc${k}`);
+      files[F + `water/npc${k}.mcfunction`] = [`kill @e[type=npc,name="${WN}",x=${sx + 2 + ox},y=${sy},z=${sz},r=6]`, `summon npc ${sx + 2 + ox} ${sy} ${sz} minecraft:entity_spawned "${WN}"`, `dialogue change @e[type=npc,name="${WN}",x=${sx + 2 + ox},y=${sy},z=${sz},r=3,c=1] tb_water`, `tag @e[type=npc,name="${WN}"] add towntour`].join('\n') + '\n';
+    }
+    if (!tour.length) setup.push(`tellraw @a {"rawtext":[{"text":"§6${meta.name} is ready.§r Talk to the Water switch guide, or type §b/function water/toggle§r to drain the lakes and rivers."}]}`);
+  }
+  files[P + 'dialogue/town_tour.json'] = JSON.stringify({ format_version: '1.17', 'minecraft:npc_dialogue': { scenes } }, null, 2);
+  files[F + 'tour/setup.mcfunction'] = setup.join('\n') + '\n';
   files['world_behavior_packs.json'] = JSON.stringify([{ pack_id: hid, version: [1, 0, 0] }]);
   return files;
 }

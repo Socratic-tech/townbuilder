@@ -103,7 +103,9 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
 .wl-row output{order:-1;font-weight:700;font-size:17px;font-variant-numeric:tabular-nums}
 .wl-row input[type=range]{width:100%;accent-color:var(--lake);min-height:28px;margin:0}
 .wl-scale{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);margin:0 0 4px}
-.water.draining .wl-row,.water.draining .wl-scale{opacity:.45}
+.optin label.twin{margin:4px 0 12px}
+.optin .wl-note{margin:6px 0 2px}
+.optin code{font-size:.92em;background:rgba(127,127,127,.18);padding:0 4px;border-radius:3px}
 .spawn-row{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin:0 0 4px}
 .spawn-row p{margin:0;flex:1 1 220px;font-size:14px;color:var(--muted)}
 .spawn-flag{width:30px;height:34px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.45))}
@@ -189,13 +191,13 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
         </fieldset>
         <fieldset class="optin water" id="waterOpts">
           <legend>Water level</legend>
-          <p class="step-note">Change every lake and river before the world is built. Raise it to see what floods, lower it for a drought or low lake levels, or drain it all to explore the bottom.</p>
+          <label class="twin"><input type="checkbox" id="fTwin"> <span><b>Let students drain the water in the game.</b> Adds a Water switch guide at the start point (or type <code>/function water/toggle</code>) that empties every lake and river so the shape of the land shows, then brings the water back. Doubles the download size and adds about a third to the build time.</span></label>
+          <p class="step-note wl-note">Water level when the world opens: raise it to show a flood, lower it for a drought or low lake levels.</p>
           <div class="wl-row">
-            <input type="range" id="waterShift" min="-20" max="20" step="1" value="0" aria-describedby="waterOut">
+            <input type="range" id="waterShift" min="-5" max="5" step="1" value="0" aria-describedby="waterOut">
             <output id="waterOut" for="waterShift">Today's level</output>
           </div>
-          <div class="wl-scale" aria-hidden="true"><span>20 m lower</span><span>Today</span><span>20 m higher</span></div>
-          <label><input type="checkbox" id="fDrain"> <span>Drain all the water (lakes and rivers become dry land you can walk on)</span></label>
+          <div class="wl-scale" aria-hidden="true"><span>5 m lower</span><span>Today</span><span>5 m higher</span></div>
         </fieldset>
         <label for="vscale">Hills</label>
         <select id="vscale"><option value="1">True height (1 block = 1 m)</option><option value="1.5">1.5× taller, easier to see</option><option value="2">2× taller</option></select>
@@ -578,7 +580,7 @@ async function fetchLakeContours(area) {
   return out;
 }
 self.onmessage = async ev => {
-  const { lat, lon, size, name, features, vscale, towers, waterShift, drain, tour, spawn, forceBackup, format, keep } = ev.data; self.FORCE_BACKUP = !!forceBackup;
+  const { lat, lon, size, name, features, vscale, towers, waterShift, dryTwin, tour, spawn, forceBackup, format, keep } = ev.data; self.FORCE_BACKUP = !!forceBackup;
   try {
     const area = C.makeArea(lat, lon, size);
     const lakes = C.nearGreatLake(lat, lon);
@@ -599,7 +601,7 @@ self.onmessage = async ev => {
     log('Building the world…');
     P.lid = 1; P.tb = 1; prog();
     if (keep) post('inputs', { inputs: { area, elev: Float32Array.from(elev), bathy, osm, fema, canopy, tour, lidar, spawn, topobathy, lakeContours } }); // test switch (?keep=1): hand the downloads to the page
-    const res = C.generateWorld({ area, elev, bathy, osm, fema, canopy, tour, lidar, spawn, topobathy, lakeContours }, { name, features, vscale, towers, waterShift, drain, format: format === 'java' ? 'java' : 'bedrock', seed: Math.floor(lat * 1e4) ^ Math.floor(lon * 1e4), zlib: b => fflate.zlibSync(b, { level: 5 }), gzip: b => fflate.gzipSync(b), deflateRaw: b => fflate.deflateSync(b, { level: 6 }), progress: f => { P.gen = f; prog(); } }, log);
+    const res = C.generateWorld({ area, elev, bathy, osm, fema, canopy, tour, lidar, spawn, topobathy, lakeContours }, { name, features, vscale, towers, waterShift, dryTwin, format: format === 'java' ? 'java' : 'bedrock', seed: Math.floor(lat * 1e4) ^ Math.floor(lon * 1e4), zlib: b => fflate.zlibSync(b, { level: 5 }), gzip: b => fflate.gzipSync(b), deflateRaw: b => fflate.deflateSync(b, { level: 6 }), progress: f => { P.gen = f; prog(); } }, log);
     log('Packing the download…');
     const folder = name.replace(/[^\w\- ]+/g, '').trim() || 'My Town'; const z = {};
     if (format === 'java') { for (const [p, d] of Object.entries(res.files)) z[folder + '/' + p] = [d, { level: /\.mca$/.test(p) ? 0 : 6 }]; }
@@ -614,7 +616,7 @@ self.onmessage = async ev => {
 const C = window.TownCore;
 const $ = s => document.querySelector(s);
 const store = { get(k, d) { try { const v = localStorage.getItem('tb_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('tb_' + k, JSON.stringify(v)); } catch (e) {} } };
-let state = Object.assign({ lat: 42.4030, lon: -86.2760, zoom: 14, size: 2048, name: 'My Town', tour: [], spawn: null, vscale: '1', towers: 'fit', waterShift: 0, drain: false, features: { roads: true, buildings: true, trees: true, signs: true } }, store.get('state', {}));
+let state = Object.assign({ lat: 42.4030, lon: -86.2760, zoom: 14, size: 2048, name: 'My Town', tour: [], spawn: null, vscale: '1', towers: 'fit', waterShift: 0, dryTwin: true, features: { roads: true, buildings: true, trees: true, signs: true } }, store.get('state', {}));
 const save = () => store.set('state', state);
 // ---------- map
 const map = L.map('map', { zoomControl: true }).setView([state.lat, state.lon], state.zoom);
@@ -662,12 +664,12 @@ for (const [id, k] of [['#fTopobathy', 'topobathy'], ['#fLakeContours', 'lakeCon
 $('#vscale').value = state.vscale; $('#vscale').addEventListener('change', e => { state.vscale = e.target.value; save(); });
 $('#towers').value = state.towers || 'fit'; $('#towers').addEventListener('change', e => { state.towers = e.target.value; save(); });
 function showWater() {
-  const v = +state.waterShift || 0, d = !!state.drain;
-  $('#waterShift').value = v; $('#fDrain').checked = d; $('#waterShift').disabled = d; $('#waterOpts').classList.toggle('draining', d);
-  $('#waterOut').textContent = d ? 'Drained' : v === 0 ? "Today's level" : v > 0 ? `${v} m higher` : `${-v} m lower`;
+  const v = Math.max(-5, Math.min(5, +state.waterShift || 0));
+  $('#waterShift').value = v; $('#fTwin').checked = state.dryTwin !== false;
+  $('#waterOut').textContent = v === 0 ? "Today's level" : v > 0 ? `${v} m higher` : `${-v} m lower`;
 }
 $('#waterShift').addEventListener('input', e => { state.waterShift = +e.target.value; save(); showWater(); });
-$('#fDrain').addEventListener('change', e => { state.drain = e.target.checked; save(); showWater(); });
+$('#fTwin').addEventListener('change', e => { state.dryTwin = e.target.checked; save(); });
 showWater();
 // ---------- tour
 // one click mode at a time: null, 'tour' or 'spawn'
@@ -746,7 +748,7 @@ $('#build').addEventListener('click', () => {
   $('#build').disabled = true; $('#build').textContent = 'Building…';
   const w = new Worker(workerURL); const t0 = performance.now();
   // time estimate: start from typical build times for this size, then trust the measured pace more as progress grows
-  const typical = ({ 1024: 45, 2048: 100, 3072: 180, 4096: 280 }[state.size] || 120) + (state.features.topobathy === true && !$('#tbWrap').hidden ? { 1024: 40, 2048: 80, 3072: 130, 4096: 180 }[state.size] || 90 : 0);
+  const typical = (({ 1024: 45, 2048: 100, 3072: 180, 4096: 280 }[state.size] || 120) + (state.features.topobathy === true && !$('#tbWrap').hidden ? { 1024: 40, 2048: 80, 3072: 130, 4096: 180 }[state.size] || 90 : 0)) * (state.dryTwin !== false ? 1.35 : 1);
   let frac = 0;
   const fmt = sec => sec < 60 ? `${Math.max(5, Math.round(sec / 5) * 5)} sec` : `${Math.round(sec / 60)} min`;
   const clock = sec => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
@@ -773,14 +775,14 @@ $('#build').addEventListener('click', () => {
       lastName = d.folder + (d.format === 'java' ? ' (Java).zip' : '.mcworld'); lastZip = d.zip;
       const cv = $('#preview'); cv.width = d.preview.w; cv.height = d.preview.h; cv.getContext('2d').putImageData(new ImageData(d.preview.rgba, d.preview.w, d.preview.h), 0, 0);
       const c = d.meta.counts, mb = (d.zip.length / 1048576).toFixed(0);
-      $('#summary').textContent = `Built in ${Math.round((performance.now() - t0) / 1000)} s: ${c.buildings.toLocaleString()} buildings${c.lidarHeights ? ' (' + c.lidarHeights.toLocaleString() + ' with measured heights)' : ''}, ${c.trees.toLocaleString()} trees, ${c.signs} street signs${d.meta.tour.length ? ', ' + d.meta.tour.length + ' tour stops' : ''}${d.meta.greatLake ? ', ' + d.meta.greatLake + ' depths' : ''}${d.meta.water ? ', water ' + d.meta.water : ''}. ${mb} MB.`;
+      $('#summary').textContent = `Built in ${Math.round((performance.now() - t0) / 1000)} s: ${c.buildings.toLocaleString()} buildings${c.lidarHeights ? ' (' + c.lidarHeights.toLocaleString() + ' with measured heights)' : ''}, ${c.trees.toLocaleString()} trees, ${c.signs} street signs${d.meta.tour.length ? ', ' + d.meta.tour.length + ' tour stops' : ''}${d.meta.greatLake ? ', ' + d.meta.greatLake + ' depths' : ''}${d.meta.water ? ', water ' + d.meta.water : ''}${d.meta.twin ? ', plus a drained copy (Water switch guide at the start point)' : ''}. ${mb} MB.`;
       $('#dlWorld').textContent = d.format === 'java' ? 'Download Java world (.zip)' : 'Download world (.mcworld)';
       $('#openHow').textContent = d.format === 'java' ? 'Unzip into your Java Edition saves folder.' : 'Double-click the .mcworld file to open it in Minecraft Education (or choose Play → Import). Guides, coordinates, daytime and no mobs are already set up.';
       $('#result').classList.add('on'); $('#build').disabled = false; $('#build').textContent = 'Build again';
       download(new Blob([d.zip], { type: 'application/octet-stream' }), lastName);
     }
   };
-  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: Object.assign({}, state.features, { topobathy: state.features.topobathy === true && !$('#tbWrap').hidden, lakeContours: state.features.lakeContours === true && !$('#lcWrap').hidden }), vscale: +state.vscale, towers: state.towers || 'fit', waterShift: +state.waterShift || 0, drain: !!state.drain, tour: state.tour, spawn: state.spawn, forceBackup: /[?&]backup=1/.test(location.search), keep: /[?&]keep=1/.test(location.search), format: $('#fJava').checked ? 'java' : 'bedrock' });
+  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: Object.assign({}, state.features, { topobathy: state.features.topobathy === true && !$('#tbWrap').hidden, lakeContours: state.features.lakeContours === true && !$('#lcWrap').hidden }), vscale: +state.vscale, towers: state.towers || 'fit', waterShift: Math.max(-5, Math.min(5, +state.waterShift || 0)), dryTwin: state.dryTwin !== false, tour: state.tour, spawn: state.spawn, forceBackup: /[?&]backup=1/.test(location.search), keep: /[?&]keep=1/.test(location.search), format: $('#fJava').checked ? 'java' : 'bedrock' });
 });
 $('#dlWorld').addEventListener('click', () => { if (lastZip) download(new Blob([lastZip], { type: 'application/octet-stream' }), lastName); });
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
