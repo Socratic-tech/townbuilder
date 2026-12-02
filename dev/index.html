@@ -230,7 +230,7 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
               <legend>Lake bottoms</legend>
               <p class="step-note" id="bottomNote">Lake depths come from NOAA's Great Lakes depth map, which shows the general shape of the bottom (about one reading every 90 m).</p>
               <label id="tbWrap"><input type="checkbox" id="fTopobathy"> <span>Measured shoreline bottom: sandbars, harbor and river channels from Army Corps and NOAA airborne lidar (1 m detail, out to about 1 km from shore). Adds 1–3 minutes.</span></label>
-              <label id="lcWrap"><input type="checkbox" id="fLakeContours"> <span>Michigan inland lake depths from DNR lake maps (many surveyed decades ago, so expect some change since).</span></label>
+              <label id="lcWrap"><input type="checkbox" id="fLakeContours"> <span>Michigan inland lake depths from DNR lake maps, shaped into smooth bowls down to each lake's recorded deepest point (many surveyed decades ago, so expect some change since).</span></label>
             </fieldset>
           </section>
           <section class="grp">
@@ -656,10 +656,8 @@ function generateWorld(input, opts, log) {
         for (const ring of c.rings) { const pts = ring.map(([la, lo]) => P2(la, lo));
           for (let k = 0; k + 1 < pts.length; k++) { const [ax, az] = pts[k], [bx, bz] = pts[k + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) * 2));
             for (let t = 0; t <= n; t++) { const x = Math.floor(ax + (bx - ax) * t / n), z = Math.floor(az + (bz - az) * t / n); if (x < 0 || z < 0 || x >= G || z >= G) continue; const i = z * G + x; if (lcHas[i]) { fixed[i] = 1; lcVal[i] = c.depth; } } } } }
-      let nDeep = 0;
-      for (const d of deepPts) { const [px, pz] = P2(d.lat, d.lon), x0 = Math.floor(px), z0 = Math.floor(pz);
-        if (x0 < 0 || z0 < 0 || x0 >= G || z0 >= G || !lcHas[z0 * G + x0]) continue; nDeep++;
-        for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) { const x = x0 + dx, z = z0 + dz; if (x < 0 || z < 0 || x >= G || z >= G || dx * dx + dz * dz > 5) continue; const i = z * G + x; if (lcHas[i]) { fixed[i] = 1; lcVal[i] = Math.max(lcVal[i], d.depth); } } }
+      let nDeep = 0; const deepIn = [];
+      for (const d of deepPts) { const [px, pz] = P2(d.lat, d.lon), x0 = Math.floor(px), z0 = Math.floor(pz); if (x0 < 0 || z0 < 0 || x0 >= G || z0 >= G || !lcHas[z0 * G + x0]) continue; nDeep++; deepIn.push({ x: px, z: pz, i: z0 * G + x0, depth: d.depth }); }
       // solve
       const free = []; for (let i = 0; i < G * G; i++) if (lcHas[i] && !fixed[i]) free.push(i);
       const W = 1.85; let it = 0, maxd = 1;
@@ -667,6 +665,22 @@ function generateWorld(input, opts, log) {
         for (const i of free) { const x = i % G, v = lcVal[i]; let sum = 0;
           for (const j of [x > 0 ? i - 1 : -1, x < G - 1 ? i + 1 : -1, i - G, i + G]) sum += (j >= 0 && j < G * G && lcHas[j]) ? lcVal[j] : v;
           const nv = v + W * (sum / 4 - v); const d = Math.abs(nv - v); if (d > maxd) maxd = d; lcVal[i] = nv; } }
+      // innermost basins (inside the deepest contour around them): a smooth bowl down to the recorded deepest point,
+      // or about half a contour step below the contour when the lake has no deepest-point reading there
+      { const lineMask = new Uint8Array(G * G); for (let i = 0; i < G * G; i++) if (fixed[i]) lineMask[i] = 1;
+        const dC = distanceTransform(lineMask, G, G, false), seen = new Uint8Array(G * G), stack = [], comp = [];
+        for (const i0 of free) { if (seen[i0]) continue; const b0 = band[i0]; let inner = true; comp.length = 0; stack.push(i0); seen[i0] = 1;
+          while (stack.length) { const i = stack.pop(); comp.push(i); const x = i % G;
+            for (const j of [x > 0 ? i - 1 : -1, x < G - 1 ? i + 1 : -1, i - G, i + G]) { if (j < 0 || j >= G * G || !lcHas[j]) continue;
+              if (fixed[j]) { if (lcVal[j] > b0 + 0.05) inner = false; continue; }
+              if (!seen[j] && Math.abs(band[j] - b0) < 0.01) { seen[j] = 1; stack.push(j); } } }
+          if (!inner || b0 <= 0.01) continue;
+          const inSet = new Set(comp), dp = deepIn.find(d => inSet.has(d.i));
+          let maxC = 0; for (const i of comp) if (dC[i] > maxC) maxC = dC[i]; if (maxC < 1) continue;
+          const step = nextOf(b0) - b0, target = dp ? Math.max(b0, dp.depth) : b0 + step * 0.5;
+          for (const i of comp) { const x = i % G + 0.5, z = (i / G | 0) + 0.5;
+            let t = dp ? dC[i] / (dC[i] + Math.hypot(x - dp.x, z - dp.z) + 1e-6) : dC[i] / maxC; t = Math.min(1, Math.max(0, t));
+            lcVal[i] = b0 + (target - b0) * t * t * (3 - 2 * t); } } }
       let n = 0, deepest = 0; for (let i = 0; i < G * G; i++) if (lcHas[i]) { lcVal[i] = Math.max(0.3, lcVal[i]); depth2[i] = lcVal[i]; n++; if (lcVal[i] > deepest) deepest = lcVal[i]; }
       if (n) log(`Inland lake depths from Michigan DNR maps: ${(n * 4 / 1e4).toFixed(1)} ha, deepest ${Math.round(deepest)} m${nDeep ? '' : ' (no deepest-point reading)'}`);
       else lcHas = null;
@@ -2309,7 +2323,7 @@ $('#searchForm').addEventListener('submit', async e => {
 $('#wname').value = state.name; $('#wname').addEventListener('input', e => { state.name = e.target.value; save(); });
 document.querySelectorAll('#sizeSeg button').forEach(b => { b.setAttribute('aria-pressed', String(+b.dataset.s === state.size)); b.addEventListener('click', () => { state.size = +b.dataset.s; document.querySelectorAll('#sizeSeg button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); drawFrame(); }); });
 for (const [id, k] of [['#fRoads', 'roads'], ['#fBuildings', 'buildings'], ['#fTrees', 'trees'], ['#fSigns', 'signs'], ['#fHeights', 'heights']]) { const el = $(id); el.checked = state.features[k] !== false; el.addEventListener('change', () => { state.features[k] = el.checked; save(); }); }
-for (const [id, k] of [['#fTopobathy', 'topobathy'], ['#fLakeContours', 'lakeContours']]) { const el = $(id); el.checked = state.features[k] === true; el.addEventListener('change', () => { state.features[k] = el.checked; save(); }); } // opt-in: off unless chosen
+for (const [id, k] of [['#fTopobathy', 'topobathy'], ['#fLakeContours', 'lakeContours']]) { const el = $(id); el.checked = k === 'lakeContours' ? state.features[k] !== false : state.features[k] === true; el.addEventListener('change', () => { state.features[k] = el.checked; save(); }); } // opt-in: off unless chosen
 $('#vscale').value = state.vscale; $('#vscale').addEventListener('change', e => { state.vscale = e.target.value; save(); });
 $('#beyond').value = state.beyond || 'random'; $('#beyond').addEventListener('change', e => { state.beyond = e.target.value; save(); });
 $('#towers').value = state.towers || 'fit'; $('#towers').addEventListener('change', e => { state.towers = e.target.value; save(); });
@@ -2322,14 +2336,14 @@ $('#waterShift').addEventListener('input', e => { state.waterShift = +e.target.v
 $('#fTwin').addEventListener('change', e => { state.dryTwin = e.target.checked; save(); });
 showWater();
 // ---------- More options: standard settings, a one-line summary, and reset
-const STANDARD = { vscale: '1', beyond: 'random', towers: 'fit', waterShift: 0, dryTwin: false, java: false, features: { roads: true, buildings: true, trees: true, signs: true, heights: true, topobathy: false, lakeContours: false } };
+const STANDARD = { vscale: '1', beyond: 'random', towers: 'fit', waterShift: 0, dryTwin: false, java: false, features: { roads: true, buildings: true, trees: true, signs: true, heights: true, topobathy: false, lakeContours: true } };
 const FEAT_NAMES = { roads: 'roads', buildings: 'buildings', trees: 'trees', signs: 'street signs', heights: 'measured heights' };
 $('#fJava').checked = state.java === true; $('#fJava').addEventListener('change', e => { state.java = e.target.checked; save(); });
 function moreChanges() {
   const c = [], f = state.features;
   for (const k in FEAT_NAMES) if (f[k] === false) c.push('no ' + FEAT_NAMES[k]);
   if (f.topobathy === true && !$('#tbWrap').hidden) c.push('measured shoreline bottom');
-  if (f.lakeContours === true && !$('#lcWrap').hidden) c.push('Michigan lake depths');
+  if (f.lakeContours === false && !$('#lcWrap').hidden) c.push('no Michigan lake depths');
   if (state.dryTwin === true) c.push('students can drain the water');
   const v = +state.waterShift || 0; if (v) c.push(v > 0 ? `water ${v} m higher` : `water ${-v} m lower`);
   if (String(state.vscale) !== '1') c.push(`hills ${state.vscale}× taller`);
@@ -2463,7 +2477,7 @@ $('#build').addEventListener('click', () => {
       download(new Blob([d.zip], { type: 'application/octet-stream' }), lastName);
     }
   };
-  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: Object.assign({}, state.features, { topobathy: state.features.topobathy === true && !$('#tbWrap').hidden, lakeContours: state.features.lakeContours === true && !$('#lcWrap').hidden }), vscale: +state.vscale, towers: state.towers || 'fit', beyond: state.beyond || 'random', waterShift: Math.max(-5, Math.min(5, +state.waterShift || 0)), dryTwin: state.dryTwin === true, tour: state.tour, spawn: state.spawn, forceBackup: /[?&]backup=1/.test(location.search), keep: /[?&]keep=1/.test(location.search), format: state.java === true ? 'java' : 'bedrock' });
+  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: Object.assign({}, state.features, { topobathy: state.features.topobathy === true && !$('#tbWrap').hidden, lakeContours: state.features.lakeContours !== false && !$('#lcWrap').hidden }), vscale: +state.vscale, towers: state.towers || 'fit', beyond: state.beyond || 'random', waterShift: Math.max(-5, Math.min(5, +state.waterShift || 0)), dryTwin: state.dryTwin === true, tour: state.tour, spawn: state.spawn, forceBackup: /[?&]backup=1/.test(location.search), keep: /[?&]keep=1/.test(location.search), format: state.java === true ? 'java' : 'bedrock' });
 });
 $('#dlWorld').addEventListener('click', () => { if (lastZip) download(new Blob([lastZip], { type: 'application/octet-stream' }), lastName); });
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
