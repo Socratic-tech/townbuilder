@@ -41,6 +41,8 @@ Everything runs in the browser; nothing is uploaded anywhere.
 Data: USGS 3DEP (elevation and lidar point clouds via the Entwine/AWS public dataset, decoded with laz-perf), AWS Terrain Tiles (backup elevation), NOAA NCEI Great Lakes Bathymetry, USDA NAIP aerial photos (USGS The National Map), Wikidata, USACE NCMP / NOAA topobathy lidar (NOAA Digital Coast, Entwine on AWS), Michigan DNR Inland Lake Contours, © OpenStreetMap contributors (ODbL), FEMA/ORNL USA Structures, MRLC NLCD Tree Canopy.
 
 
+Roof shapes (reading `roof:shape`, the lidar roof classifier, stair roofs and the roof-block substitutions) are adapted from [Arnis](https://github.com/louis-e/arnis) by Louis Erbkamm, Apache License 2.0.
+
 For coding agents and contributors, see `AGENTS.md`: architecture, data sources, the Bedrock format notes, and how to test. `node tools/smoke.js` runs an offline smoke test, and `python3 tools/bedrock/check_world.py <world>` checks a Bedrock world's database.
 
 ## Legal

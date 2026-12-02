@@ -118,6 +118,11 @@ The sections run in this order. Search for the `// ---------- ` comments.
      - Open cells: the floor of the bowl (within 1 block of the lowest ground) is turf; higher open ground is seating laid on the slope. Field lines are painted later; the pitch axis comes from the filled cells (a ring's repeated closing vertex used to tilt the yard lines).
      - Domes (lidar sees a roof over the middle) use the normal path. No lidar: a heuristic ring of stands unless the terrain is already a bowl.
    - **Heights, ordinary buildings:** eave/ridge from the lidar 15th/90th percentile, a datum offset from ground points, then `renderSimple`.
+   - **Roof shapes** (adapted from Arnis, github.com/louis-e/arnis, Apache 2.0; credited in README):
+     - Order: OSM `roof:shape` (synonyms in `ROOF_SHAPES`), then **what the lidar saw** (`classifyRoof`, a port of Arnis `survey/roofs.rs`), then defaults: gabled for Residential/Agriculture, flat for other roofs over 400 m², hipped otherwise.
+     - `classifyRoof`: raw non-ground points in and around the footprint (only class 6 when the survey classifies buildings; the worker now sends `lidar.c`), the outline shifted up to 2 blocks onto its roof (only with class-6 points; trees would pull it), a plane fit at every cell (rms ≤ 0.3 m, pitch 0.25–1.8). Few slopes and a level middle → flat; slopes falling toward every wall → hipped; some walls with slopes running along them → gabled, with the ridge axis. Anything else returns null (one-way slopes are often solar panels). On sparse unclassified surveys most houses fall back to the defaults.
+     - `roof:direction`/`roof:orientation` set the ridge; `roof:height`/`roof:levels` the rise (and take it off the wall height); `roof:angle` the pitch. Otherwise the ridge runs along the longer axis and the pitch is the measured rise over the half-span (0.5–1 block per block), never above the measured rise.
+     - `roofPlan` gives per-cell rise from run-length distances to the walls (gabled, half-hipped, gambrel, round, skillion, mansard, hipped/pyramidal, dome, cone, onion), stair facing (up the slope) and gable-end walls. Pitched roofs swap to a block that has stairs (`PITCHED`: e.g. gray concrete → deepslate tiles, white → quartz, red terracotta → bricks). Stairs map to Bedrock `weirdo_direction` (E0 W1 S2 N3) and `upside_down_bit`; Chunker reads them back without warnings.
    - **Tall or stepped buildings:** `columnHeights` gives per-column heights from OSM `building:part` (height/min_height) or a lidar 2 m grid (75th percentile, then a median filter, then rounding to 4 m floors and a mode filter). `renderTower` draws:
      - a storefront ground floor and a band above it, in a contrasting stone (`baseMat`);
      - one of three window styles (`curtain`, `punched`, `ribbon`) with a varied bay width (`pitch`);
@@ -189,7 +194,7 @@ Block states are written in **Java naming** (`st(name, props)`); `bedrockOf()` m
 1. **3D preview on the page** after a build, so teachers can rotate and inspect it before downloading. `dev/viewer.js` is a starting point (isometric, painter's algorithm).
 2. **In-game review of the Dec 2 city fixes** (L structure, platforms, stairs, crosswalks, two-sided signs, paving, façades). Ask John for screenshots.
 3. **Station entrances at street level:** a recognizable entrance where the stairs reach the sidewalk (canopy, sign with the station name from `railway=station`).
-4. **Roof shapes from OSM** (`roof:shape`) for houses.
+4. **Roofs, next steps:** outer-corner stair shapes on hips, L-shaped houses with two ridges (Arnis `roof_wings`), dormers. Check in game how the stairs read.
 5. **`socratictech.org/townbuilder` still 404s.** The main site is hosted elsewhere; ask John where before acting.
 6. Building whole cities in pieces (server-side or stitched); only if teachers ask for it.
 
