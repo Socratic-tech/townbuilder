@@ -67,7 +67,7 @@ There is no package.json and no bundler. Libraries come from CDNs at runtime: Le
 |---|---|---|
 | `fetchElevation` | USGS 3DEP ImageServer `exportImage`, bsq F32 | 512 px tiles, quarter-split retry on failure; AWS Terrarium tiles fallback (works worldwide). |
 | `fetchBathy` | NOAA NCEI `DEM_all` ImageServer | Great Lakes depths, relative to each lake's low-water datum. |
-| `fetchOSM` | Overpass (mirrors) → OSM API `map.json` tiles fallback | The fallback is slower and can return duplicate ways across tiles. |
+| `fetchOSM` | Overpass (mirrors) → OSM API `map.json` tiles fallback | **The Overpass query lists every tag family the generator uses** (highways, buildings, building parts, railways and platforms, water, land use, parks, plazas, parking, piers). If you make core.js use a new tag, add it to the query too: the fallback returns everything, so a missing clause only shows up when Overpass answers. |
 | `fetchFEMA` | FEMA `USA_Structures_View` FeatureServer | US building footprints with occupancy class. |
 | `fetchCanopy` | MRLC NLCD tree canopy WMS + legend JSON | |
 | `fetchLidar` | USGS EPT index `usgs.entwine.io/boundaries/resources.geojson`, data on `s3-us-west-2.amazonaws.com/usgs-lidar-public` | Decoded with laz-perf; capped at ~7M points; affine fit from EPSG:3857 to blocks. |
