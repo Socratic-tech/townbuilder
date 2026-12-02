@@ -988,7 +988,7 @@ function generateWorld(input, opts, log) {
       if (!shape && lid && area >= 30 && area <= 40000) { const rr = classifyRoof(b.pts, m, w, h, x0, z0); if (rr) { shape = rr.shape; ridgeX = rr.ridgeX; nRoofLidar++; } }
       if (shape === 'flat') flat = true;
       else if (shape) { if (flat) { flat = false; cap = Math.max(cap, 3); } }
-      else if (!flat) shape = cls === 'Residential' || cls === 'Agriculture' ? 'gabled' : 'hipped';
+      else if (!flat) { if (cls === 'Residential' || cls === 'Agriculture') shape = 'gabled'; else if (area > 400) flat = true; else shape = 'hipped'; } // big non-house roofs nobody saw pitched are flat
       const rH = metres(o['roof:height']) || (parseFloat(o['roof:levels']) > 0 ? parseFloat(o['roof:levels']) * 3 : NaN);
       if (rH > 0 && !flat) { cap = Math.max(1, Math.min(30, Math.round(rH))); if (hgt > 0 && !lv) floors = Math.max(1, Math.round((hgt - rH) / story)); }
       const ang = parseFloat(o['roof:angle']); if (ang > 5 && ang < 75) rp = Math.tan(ang * Math.PI / 180);
@@ -1067,7 +1067,7 @@ function generateWorld(input, opts, log) {
       const raw = new Float32Array(w * h); let mxA = 0, mx4 = 0, cx = 0, cz = 0; for (const k of cells) { mxA = Math.max(mxA, across(k)); mx4 = Math.max(mx4, Math.min(dN[k], dS[k], dW[k], dE[k])); cx += k % w; cz += (k / w) | 0; }
       cx /= cells.length; cz /= cells.length; let R = 0; for (const k of cells) R = Math.max(R, Math.hypot(k % w - cx, ((k / w) | 0) - cz)); R += 0.5;
       const P = span => pl.rp > 0 ? pl.rp : Math.max(0.5, Math.min(1, cap / Math.max(1, span))); // at most one block up per block, so the stairs stay continuous
-      const gableLike = ['gabled', 'gambrel', 'round', 'halfhipped', 'skillion'].includes(shape); // walls fill the triangle (or slope) at the ends
+      const round = ['dome', 'onion', 'cone'].includes(shape), gableLike = ['gabled', 'gambrel', 'round', 'halfhipped', 'skillion'].includes(shape); // walls fill the triangle (or slope) at the ends
       for (const k of cells) { const a = across(k), d4 = Math.min(dN[k], dS[k], dW[k], dE[k]), r = Math.hypot(k % w - cx, ((k / w) | 0) - cz) / R; let v;
         if (shape === 'gabled') v = P(mxA) * a;
         else if (shape === 'halfhipped') v = Math.min(P(mxA) * a, P(mxA) * (along(k) + mxA * 0.5));
@@ -1079,10 +1079,9 @@ function generateWorld(input, opts, log) {
         else if (shape === 'onion') v = Math.max(cap, R) * 1.2 * Math.sqrt(Math.max(0, 1 - r * r)) * (r < 0.85 ? 1 : 0.6) + (r < 0.12 ? R * 0.6 : 0);
         else if (shape === 'cone') v = (pl.rp > 0 ? pl.rp * R : Math.max(cap, R * 1.5)) * (1 - r);
         else v = P(mx4) * d4; // hipped, pyramidal
-        raw[k] = v; }
+        raw[k] = pl.rp > 0 || round || shape === 'round' ? v : Math.min(v, Math.max(cap, 1)); } // never above the measured (or tagged) roof height
       const rise = new Int16Array(w * h).fill(-1); for (const k of cells) rise[k] = Math.max(0, Math.round(raw[k]));
       const face = new Int8Array(w * h).fill(-1), gable = new Uint8Array(w * h), at = (x, z) => inside(x, z) ? rise[z * w + x] : -1;
-      const round = ['dome', 'onion', 'cone'].includes(shape);
       for (const k of cells) { const x = k % w, z = (k / w) | 0, r0 = rise[k], nb = [at(x, z - 1), at(x, z + 1), at(x - 1, z), at(x + 1, z)]; // N S W E
         if (gableLike && rise[k] > 0 && (RX ? (!inside(x - 1, z) || !inside(x + 1, z)) : (!inside(x, z - 1) || !inside(x, z + 1)))) gable[k] = 1;
         if (round) continue;
