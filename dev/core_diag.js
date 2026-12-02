@@ -1004,12 +1004,23 @@ function generateWorld(input, opts, log) {
     // Hardly any slopes and a middle no higher than the rim: flat. Anything else (one-way slopes may be solar panels) is left to the defaults.
     function classifyRoof(pts, m, w, h, x0, z0) {
       const ring = pts.map(([x, z]) => [x - x0, z - z0]); if (ring.length > 3 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) ring.pop(); if (ring.length < 3) return null;
-      // roof points in the footprint (raw, so sparse surveys still read), with the terrain's slope under the outline added back
-      const gi0 = (z0 + (h >> 1)) * S + x0 + (w >> 1), tRef = top[gi0], bk = new Array(w * h), g = new Float32Array(w * h).fill(NaN);
-      for (let cz = z0 >> 3; cz <= (z0 + h) >> 3; cz++) for (let cx = x0 >> 3; cx <= (x0 + w) >> 3; cx++) {
+      // roof points around the footprint (raw, so sparse surveys still read), with the terrain's slope under the outline added back;
+      // only building-class points when the survey classifies them (trees over a roof aren't roof)
+      const MG = 2, W2 = w + 2 * MG, H2 = h + 2 * MG, gi0 = (z0 + (h >> 1)) * S + x0 + (w >> 1), tRef = top[gi0], cl6 = lid.L.c, all2 = new Array(W2 * H2); let n6 = 0, nIn = 0;
+      for (let cz = (z0 - MG) >> 3; cz <= (z0 + h + MG) >> 3; cz++) for (let cx = (x0 - MG) >> 3; cx <= (x0 + w + MG) >> 3; cx++) {
         if (cx < 0 || cz < 0 || cx >= lid.C8 || cz >= lid.C8) continue; const c = cz * lid.C8 + cx;
-        for (let k = lid.start[c]; k < lid.start[c + 1]; k++) { const i = lid.idx[k], px = lid.L.x[i] - x0, pz = lid.L.z[i] - z0, lx = px | 0, lz = pz | 0; if (lx < 0 || lz < 0 || lx >= w || lz >= h || !m[lz * w + lx] || lid.h[i] <= 1.5) continue;
-          const v = lid.h[i] + top[(lz + z0) * S + lx + x0] - tRef, j = lz * w + lx; (bk[j] || (bk[j] = [])).push(px, pz, v); if (!(g[j] >= v)) g[j] = v; } }
+        for (let k = lid.start[c]; k < lid.start[c + 1]; k++) { const i = lid.idx[k], px = lid.L.x[i] - x0, pz = lid.L.z[i] - z0, lx = Math.floor(px), lz = Math.floor(pz); if (lx < -MG || lz < -MG || lx >= w + MG || lz >= h + MG || lid.h[i] <= 1.5) continue;
+          const X = Math.min(S - 1, Math.max(0, lx + x0)), Z = Math.min(S - 1, Math.max(0, lz + z0)), six = cl6 && cl6[i] === 6 ? 1 : 0;
+          if (lx >= 0 && lz >= 0 && lx < w && lz < h && m[lz * w + lx]) { nIn++; n6 += six; }
+          const j2 = (lz + MG) * W2 + lx + MG; (all2[j2] || (all2[j2] = [])).push(px, pz, lid.h[i] + top[Z * S + X] - tRef, six); } }
+      const only6 = n6 >= 30 && n6 >= nIn * 0.3, bk2 = only6 ? all2.map(q => { if (!q) return q; const r = []; for (let t = 0; t < q.length; t += 4) if (q[t + 3]) r.push(q[t], q[t + 1], q[t + 2], 1); return r.length ? r : undefined; }) : all2;
+      // lay the outline on the roof: the shift (up to 2 blocks) covering most of it, the smallest of those
+      let best = [-1, 99, 0, 0], area = 0; for (let k = 0; k < w * h; k++) if (m[k]) area++;
+      for (let sz = -MG; sz <= MG; sz++) for (let sx = -MG; sx <= MG; sx++) { let cov = 0; for (let lz = 0; lz < h; lz++) for (let lx = 0; lx < w; lx++) if (m[lz * w + lx] && bk2[(lz + sz + MG) * W2 + lx + sx + MG]) cov++;
+        const mv = Math.abs(sx) + Math.abs(sz); if (cov > best[0] || cov === best[0] && mv < best[1]) best = [cov, mv, sx, sz]; }
+      if (best[0] < 0.4 * area) return (globalThis.__rd.push(['cover',best[0],area]),null);
+      const [, , SX, SZ] = best, bk = new Array(w * h), g = new Float32Array(w * h).fill(NaN);
+      for (let lz = 0; lz < h; lz++) for (let lx = 0; lx < w; lx++) { const q = bk2[(lz + SZ + MG) * W2 + lx + SX + MG]; if (!q) continue; const r = []; let mx = -Infinity; for (let t = 0; t < q.length; t += 4) { r.push(q[t] - SX, q[t + 1] - SZ, q[t + 2]); mx = Math.max(mx, q[t + 2]); } bk[lz * w + lx] = r; if (m[lz * w + lx]) g[lz * w + lx] = mx; }
       const walls = []; for (let i = 0; i < ring.length; i++) { const a = ring[i], b2 = ring[(i + 1) % ring.length], dx = b2[0] - a[0], dz = b2[1] - a[1], len = Math.hypot(dx, dz); if (len < 1e-9) continue;
         const dir = [dx / len, dz / len], mid = [a[0] + dx / 2, a[1] + dz / 2], pr = Math.min(0.3, len / 4); let n = [dir[1], -dir[0]];
         const mi = Math.floor(mid[1] + n[1] * pr) * w + Math.floor(mid[0] + n[0] * pr); if (mid[0] + n[0] * pr >= 0 && mid[1] + n[1] * pr >= 0 && mid[0] + n[0] * pr < w && mid[1] + n[1] * pr < h && m[mi]) n = [-n[0], -n[1]];
@@ -1027,15 +1038,15 @@ function generateWorld(input, opts, log) {
         let mse = 0; for (const [u, v2, z] of P) mse += (z - (A + bx * u + bz * v2)) ** 2; if (Math.sqrt(mse / n) > 0.3) continue;
         const pitch = Math.hypot(bx, bz); if (pitch < 0.25 || pitch > 1.8 || !nw) continue;
         slopes.push({ f: [-bx / pitch, -bz / pitch], wall: nw[0], along: nw[1], off: nw[2] }); }
-      if (cellsN < 10) return (globalThis.__rd.push(["few",cellsN,slopes.length]),null);
+      if (cellsN < 10) return (globalThis.__rd.push(['few',cellsN,slopes.length]),null);
       const med = v => { v.sort((p, q) => p - q); return v[v.length >> 1]; };
       let levelled; if (rim.length && mid.length) levelled = med(mid) - med(rim) <= 0.5; else { all.sort((p, q) => p - q); levelled = all.length ? all[Math.round((all.length - 1) * 0.9)] - all[Math.round((all.length - 1) * 0.1)] <= 1.5 : true; }
       const sloping = slopes.length / cellsN;
       if (sloping < 0.15) return levelled ? { shape: 'flat', ridgeX: null } : (globalThis.__rd.push(['notlevel',cellsN,slopes.length]),null);
-      if (sloping < 0.35 || slopes.length < 12) return (globalThis.__rd.push(["mixed",cellsN,slopes.length]),null);
-      const N = slopes.length; let mx = 0, mz = 0; for (const sl of slopes) { mx += sl.f[0]; mz += sl.f[1]; } if (Math.hypot(mx / N, mz / N) >= 0.8) return (globalThis.__rd.push(["oneway",cellsN,slopes.length]),null);
+      if (sloping < 0.35 || slopes.length < 12) return (globalThis.__rd.push(['mixed',cellsN,slopes.length,only6]),null);
+      const N = slopes.length; let mx = 0, mz = 0; for (const sl of slopes) { mx += sl.f[0]; mz += sl.f[1]; } if (Math.hypot(mx / N, mz / N) >= 0.8) return (globalThis.__rd.push(['oneway',cellsN,slopes.length]),null);
       const cs = Math.cos(35 * Math.PI / 180), sn = Math.sin(35 * Math.PI / 180), tow = sl => sl.f[0] * walls[sl.wall].out[0] + sl.f[1] * walls[sl.wall].out[1];
-      if (slopes.filter(sl => tow(sl) <= -cs).length / N > 0.15) return (globalThis.__rd.push(["inward",cellsN,slopes.length]),null);
+      if (slopes.filter(sl => tow(sl) <= -cs).length / N > 0.15) return (globalThis.__rd.push(['inward',cellsN,slopes.length,only6,SX,SZ]),null);
       const bands = walls.map(() => [0, 0, 0]);
       for (const sl of slopes) if (sl.off <= 2 && sl.along >= 0.25 && sl.along <= 0.75) { const t = tow(sl), bd = bands[sl.wall]; bd[0]++; if (t >= cs) bd[1]++; else if (Math.abs(t) <= sn) bd[2]++; }
       let longM = 0, readM = 0, eavesM = 0, gablesM = 0;
@@ -1043,7 +1054,7 @@ function generateWorld(input, opts, log) {
       if (readM > 0 && readM >= 0.85 * longM && gablesM === 0 && eavesM >= 0.8 * readM) return { shape: 'hipped', ridgeX: null };
       if (gablesM > 0 && eavesM > 0) { let c2 = 0, s2 = 0; for (const sl of slopes) { const a = 2 * Math.atan2(sl.f[1], sl.f[0]); c2 += Math.cos(a); s2 += Math.sin(a); }
         const ax = 0.5 * Math.atan2(s2, c2); return { shape: 'gabled', ridgeX: Math.hypot(c2 / N, s2 / N) >= 0.6 ? Math.abs(Math.sin(ax)) >= Math.abs(Math.cos(ax)) : null }; } // slopes falling along z: the ridge runs along x
-      return (globalThis.__rd.push(["undecided",cellsN,slopes.length]),null);
+      return null;
     }
     // Per-cell roof rise in blocks, stair facing and gable-end walls for a pitched roof.
     function roofPlan(pl) {

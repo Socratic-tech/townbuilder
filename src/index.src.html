@@ -504,9 +504,9 @@ async function fetchLidar(area, report) {
   if (!lazPerf) { importScripts(LAZ_BASE + 'laz-perf.js'); lazPerf = await createLazPerf({ locateFile: f => LAZ_BASE + f }); }
   const L = lazPerf;
   const keep = Math.min(1, 7e6 / Math.max(1, total)); // cap memory
-  let xs = new Float32Array(1 << 20), zs = new Float32Array(1 << 20), es = new Float32Array(1 << 20), n = 0;
+  let xs = new Float32Array(1 << 20), zs = new Float32Array(1 << 20), es = new Float32Array(1 << 20), cs = new Uint8Array(1 << 20), n = 0;
   const gx = [], gz = [], ge = [];
-  const grow = () => { const m = xs.length * 2; const a = new Float32Array(m), b = new Float32Array(m), c = new Float32Array(m); a.set(xs); b.set(zs); c.set(es); xs = a; zs = b; es = c; };
+  const grow = () => { const m = xs.length * 2; const a = new Float32Array(m), b = new Float32Array(m), c = new Float32Array(m), d = new Uint8Array(m); a.set(xs); b.set(zs); c.set(es); d.set(cs); xs = a; zs = b; es = c; cs = d; };
   let done = 0;
   await pool(nodes, 6, async ([key]) => {
     const buf = new Uint8Array(await retry(async () => { const r = await fetch(base + 'ept-data/' + key + '.laz'); if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }, 3, 'Lidar tile'));
@@ -523,12 +523,12 @@ async function fetchLidar(area, report) {
       const e = v.getInt32(8, true) * sz + oz;
       if (cls === 2) { if ((i & 15) === 0) { gx.push(x); gz.push(z); ge.push(e); } continue; }
       if (keep < 1 && Math.random() > keep) continue;
-      if (n === xs.length) grow(); xs[n] = x; zs[n] = z; es[n] = e; n++;
+      if (n === xs.length) grow(); xs[n] = x; zs[n] = z; es[n] = e; cs[n] = cls; n++;
     }
     zr.delete(); L._free(ptr); L._free(pp);
     report(++done / nodes.length);
   });
-  return { n, x: xs.subarray(0, n), z: zs.subarray(0, n), e: es.subarray(0, n), gn: gx.length, gx: Float32Array.from(gx), gz: Float32Array.from(gz), ge: Float32Array.from(ge), survey: hits[0].properties.name };
+  return { n, x: xs.subarray(0, n), z: zs.subarray(0, n), e: es.subarray(0, n), c: cs.subarray(0, n), gn: gx.length, gx: Float32Array.from(gx), gz: Float32Array.from(gz), ge: Float32Array.from(ge), survey: hits[0].properties.name };
 }
 
 // Opt-in: measured lake bottom near Great Lakes shores — USACE/NOAA topobathy lidar (NOAA Digital Coast, Entwine/EPT on AWS).
