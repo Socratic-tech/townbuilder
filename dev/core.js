@@ -134,7 +134,7 @@ B.oak_fence = st('oak_fence', { north: 'false', south: 'false', east: 'false', w
   'stone_bricks', 'spruce_planks', 'glass', 'oak_planks', 'birch_planks', 'white_terracotta', 'light_gray_terracotta', 'smooth_sandstone', 'bricks',
   'terracotta', 'brown_terracotta', 'quartz_block', 'light_gray_concrete', 'white_concrete', 'red_terracotta', 'deepslate_tiles', 'dark_oak_planks',
   'gray_terracotta', 'black_concrete', 'red_concrete', 'cyan_terracotta', 'light_blue_terracotta', 'sandstone', 'clay', 'coarse_dirt', 'polished_deepslate',
-  'tinted_glass', 'light_blue_stained_glass', 'polished_blackstone', 'calcite', 'iron_block', 'cyan_concrete', 'smooth_basalt', 'andesite'].forEach(n => B[n] = st(n));
+  'tinted_glass', 'light_blue_stained_glass', 'polished_blackstone', 'calcite', 'iron_block', 'cyan_concrete', 'smooth_basalt', 'andesite', 'green_terracotta', 'lime_concrete', 'orange_concrete', 'blue_concrete'].forEach(n => B[n] = st(n));
 B.grass_block = st('grass_block', { snowy: 'false' });
 B.water = st('water', { level: '0' });
 B.spruce_slab = st('spruce_slab', { type: 'bottom', waterlogged: 'false' });
@@ -841,6 +841,20 @@ function generateWorld(input, opts, log) {
     const rgbOf = v => { if (!v) return null; let t = String(v).trim().toLowerCase().replace(/[\s_-]/g, ''); if (NAMED[t]) t = NAMED[t]; let m = /^#?([0-9a-f]{6})$/.exec(t); if (m) return [0, 2, 4].map(k => parseInt(m[1].slice(k, k + 2), 16)); m = /^#?([0-9a-f]{3})$/.exec(t); if (m) return [0, 1, 2].map(k => parseInt(m[1][k] + m[1][k], 16)); return null; };
     const nearest = (rgb, table) => { let best = null, bd = Infinity; for (const [blk, r, g, b] of table) { const d = (rgb[0] - r) ** 2 * 2 + (rgb[1] - g) ** 2 * 4 + (rgb[2] - b) ** 2 * 3; if (d < bd) { bd = d; best = blk; } } return best; };
     const MAT = { brick: B.bricks, stone: B.stone_bricks, sandstone: B.smooth_sandstone, limestone: B.calcite, marble: B.quartz_block, granite: B.polished_andesite, concrete: B.light_gray_concrete, plaster: B.white_concrete, stucco: B.white_terracotta, wood: B.oak_planks, timber_framing: B.oak_planks, metal: B.light_gray_concrete, steel: B.light_gray_concrete, aluminium: B.light_gray_concrete, glass: null, mirror: null };
+    // roof color from the aerial photo: median of the roof (edges and tree-green pixels left out) -> nearest roof block.
+    // The reference colors are how each roof type tends to look in summer aerial photos, not the blocks' own colors.
+    const IMG = input.imagery && input.imagery.G === (S >> 1) ? input.imagery : null;
+    const ROOF_PHOTO = [[B.black_concrete, 38, 40, 44], [B.deepslate_tiles, 66, 67, 72], [B.gray_concrete, 98, 99, 101], [B.light_gray_concrete, 145, 146, 146], [B.smooth_stone, 180, 180, 178], [B.white_concrete, 218, 220, 220],
+      [B.brown_terracotta, 92, 74, 62], [B.dark_oak_planks, 72, 58, 48], [B.terracotta, 128, 86, 66], [B.red_terracotta, 136, 62, 52], [B.green_terracotta, 72, 92, 70], [B.cyan_terracotta, 82, 96, 108], [B.smooth_sandstone, 176, 158, 126]];
+    const roofFromPhoto = (cells, m, w, h, x0, z0) => {
+      if (!IMG) return null; const G2 = IMG.G, R = [], Gc = [], Bc = []; const seen = new Set();
+      for (const k of cells) { const lx = k % w, lz = (k / w) | 0; if (lx < 2 || lz < 2 || lx >= w - 2 || lz >= h - 2 || !m[k - 2] || !m[k + 2] || !m[k - 2 * w] || !m[k + 2 * w]) continue;
+        const gi = ((lz + z0) >> 1) * G2 + ((lx + x0) >> 1); if (seen.has(gi)) continue; seen.add(gi);
+        const r = IMG.rgb[gi * 3], g = IMG.rgb[gi * 3 + 1], b = IMG.rgb[gi * 3 + 2]; if (r + g + b < 15) continue; if (g > r + 14 && g > b + 6) continue; // trees over the roof
+        R.push(r); Gc.push(g); Bc.push(b); }
+      if (R.length < 4) return null; const med = a => a.sort((p, q) => p - q)[a.length >> 1];
+      return nearest([med(R), med(Gc), med(Bc)], ROOF_PHOTO);
+    };
     const lookOf = o => { // -> { wall, roof, glassy, glass } from OSM tags (any may be missing)
       const out = {}; const mat = String(o['building:material'] || o['building:facade:material'] || '').toLowerCase().split(';')[0];
       const c = rgbOf(o['building:colour'] || o['building:color']); if (c) out.wall = nearest(c, WALL_RGB);
@@ -867,10 +881,12 @@ function generateWorld(input, opts, log) {
         const H0 = 100; let worst = 0; for (const pl of plans) if (pl.hmax > H0) worst = Math.max(worst, (pl.hmax - H0) / Math.max(1, SKY - pl.base - H0));
         if (worst > 1) squeeze = h => h <= H0 ? h : H0 + (h - H0) / worst;
       }
-      for (const pl of plans) { const lim = SKY - pl.base; if (pl.hmax > lim || squeeze && pl.hmax > 100) { nTall++; const f = h => Math.min(lim, squeeze ? Math.round(squeeze(h)) : h); if (pl.hcol) { for (const k of pl.cells) pl.hcol[k] = f(pl.hcol[k]); pl.hmax = f(pl.hmax); } else { const tot = Math.min(lim - 2, f(pl.story * pl.floors)); pl.floors = Math.max(1, Math.floor(tot / pl.story)); pl.hmax = pl.story * pl.floors; } } }
+      for (const pl of plans) { if (pl.stands) continue; const lim = SKY - pl.base; if (pl.hmax > lim || squeeze && pl.hmax > 100) { nTall++; const f = h => Math.min(lim, squeeze ? Math.round(squeeze(h)) : h); if (pl.hcol) { for (const k of pl.cells) pl.hcol[k] = f(pl.hcol[k]); pl.hmax = f(pl.hmax); } else { const tot = Math.min(lim - 2, f(pl.story * pl.floors)); pl.floors = Math.max(1, Math.floor(tot / pl.story)); pl.hmax = pl.story * pl.floors; } } }
       log(squeeze ? `${nTall} tall building(s) shortened to fit under Minecraft's sky limit (heights above 100 m compressed, order kept)` : `${nTall} tall building(s) cut off at Minecraft's sky limit`);
     }
-    for (const pl of plans) { if (pl.hcol) renderTower(pl); else renderSimple(pl); nB++; }
+    let nStands = 0;
+    for (const pl of plans) { if (pl.stands) { renderStands(pl); nStands++; } else if (pl.hcol) renderTower(pl); else renderSimple(pl); nB++; }
+    if (nStands) log(`Open-air stadiums and grandstands: ${nStands}`);
     for (const L of lighthouses) buildLighthouse(L);
     log(`Buildings: ${nB}${lighthouses.length ? ' + ' + lighthouses.length + ' lighthouse(s)' : ''}${lid ? ` (${nLidar} with lidar-measured heights)` : ''}`);
     function planOne(b) {
@@ -900,14 +916,26 @@ function generateWorld(input, opts, log) {
       else if (cls === 'Agriculture') { wall = pick([B.red_terracotta, B.red_terracotta, B.white_terracotta, B.dark_oak_planks]); roof = pick([B.dark_oak_planks, B.deepslate_tiles]); story = area > 120 ? 5 : 3; cap = 5; }
       else if (['Education', 'Government', 'Assembly'].includes(cls)) { wall = B.bricks; roof = B.gray_concrete; flat = true; floors = 2; }
       else { wall = pick([B.light_gray_concrete, B.white_terracotta, B.oak_planks]); roof = B.gray_concrete; flat = area > 200; }
-      const look = lookOf(o); if (look.wall) wall = look.wall; if (look.roof) roof = look.roof;
-      const lv = parseInt(o['building:levels']); if (lv > 0) floors = lv;
-      const hgt = metres(o.height); if (hgt > 0 && !lv) floors = Math.max(1, Math.round(hgt / story));
+      const look = lookOf(o); if (look.wall) wall = look.wall;
+      const photoRoof = look.roof ? null : roofFromPhoto(cells, m, w, h, x0, z0); // real roof color from aerial photos, unless OSM says
+      if (look.roof) roof = look.roof; else if (photoRoof) roof = photoRoof;
+      const wk = input.wiki && o.wikidata ? input.wiki[String(o.wikidata).split(';')[0].trim()] : null; // landmark facts
+      const lv = parseInt(o['building:levels']) || (wk && wk.floors) || 0; if (lv > 0) floors = lv;
+      const hgt = metres(o.height) || (wk && wk.height) || NaN; if (hgt > 0 && !lv) floors = Math.max(1, Math.round(hgt / story));
       if (floors > 12) { story = 4; flat = true; if (hgt > 0) floors = Math.max(1, Math.round(hgt / story)); }
       // measured heights from lidar beat any estimate: eave ~ 15th percentile of roof points, ridge ~ 90th
       const base = gmax + 1;
       // per-column heights for tall or stepped buildings: OSM building parts first, then lidar on a 2 m grid
       const pl = { b, cells, m, w, h, x0, z0, base, story, floors, flat, cap, wall, roof, cls, hcol: null, hmax: 0 };
+      // open-air stadiums and grandstands: build only the stands from measured heights; the field stays open to the sky
+      const stadiumTag = ['stadium', 'grandstand'].includes(bt) || o.leisure === 'stadium';
+      if (stadiumTag || area > 10000) {
+        const rh = columnHeights(pl, o, true);
+        if (rh && rh.lidar) { const vals = cells.map(k => rh.hc[k]).sort((p, q) => p - q), lowFrac = vals.filter(v => v < 3.5).length / vals.length, q90 = vals[Math.floor(vals.length * 0.9)];
+          const roofed = lowFrac < 0.12 && vals[Math.floor(vals.length * 0.5)] > 12; // a dome: the lidar sees a roof over the middle
+          if ((stadiumTag && !roofed) || (lowFrac > 0.3 && q90 > 8 && area > 10000)) {
+            pl.stands = rh.hc; pl.hmax = Math.ceil(q90); pl.wall = look.wall || pick([B.bricks, B.light_gray_concrete, B.stone_bricks, B.smooth_sandstone], 3); nLidar++; return pl; } }
+      }
       const hc = columnHeights(pl, o);
       if (hc) { pl.hcol = hc.hcol; pl.hmax = hc.hmax; pl.story = 4;
         pl.wall = look.wall || pick([B.light_gray_concrete, B.gray_concrete, B.black_concrete, B.white_concrete, B.quartz_block, B.polished_blackstone, B.calcite, B.smooth_basalt, B.smooth_sandstone, B.light_gray_terracotta], 2);
@@ -915,7 +943,7 @@ function generateWorld(input, opts, log) {
         pl.style = look.glassy ? 'curtain' : look.wall ? pick(['punched', 'punched', 'ribbon'], 4) : pick(['curtain', 'curtain', 'punched', 'ribbon', 'ribbon'], 4);
         pl.pitch = pick([3, 4, 4, 5], 5); // window bay width
         pl.baseMat = [B.polished_andesite, B.smooth_stone, B.polished_blackstone, B.stone_bricks, B.calcite, B.polished_deepslate].filter(m => m !== pl.wall)[sid % 5];
-        pl.roof = look.roof || B.gray_concrete; if (hc.lidar) nLidar++; return pl; }
+        pl.roof = look.roof || photoRoof || B.gray_concrete; if (hc.lidar) nLidar++; return pl; }
       const lh = lidarHeights(m, w, h, x0, z0);
       if (lh && lh.length >= Math.max(6, area * 0.15)) {
         lh.sort((a, b) => a - b); const q = f => lh[Math.min(lh.length - 1, Math.floor(f * lh.length))];
@@ -967,7 +995,7 @@ function generateWorld(input, opts, log) {
       }
       return true;
     }
-    function columnHeights(pl, o) { // -> { hcol: Int16 per footprint cell (blocks), hmax, lidar } or null for an ordinary building
+    function columnHeights(pl, o, raw) { // -> { hcol: Int16 per footprint cell (blocks), hmax, lidar } or null for an ordinary building; raw: { hc (meters), lidar } with no shaping
       const { cells, m, w, h, x0, z0 } = pl, area = cells.length;
       const own = metres(o.height) || (parseInt(o['building:levels']) > 0 ? parseInt(o['building:levels']) * 3.6 : 0);
       let hc = null, src = null;
@@ -995,6 +1023,7 @@ function generateWorld(input, opts, log) {
           src = 'lidar';
         }
       }
+      if (raw) return hc ? { hc, lidar: src === 'lidar' } : null;
       if (!hc) { if (own > 40) { hc = new Float32Array(w * h); for (const k of cells) hc[k] = own; src = 'tag'; } else return null; }
       const vals = cells.map(k => hc[k]).sort((p, q) => p - q), q = f => vals[Math.min(vals.length - 1, Math.floor(f * vals.length))];
       const tall = q(0.9) > 40, stepped = area > 400 && q(0.9) - q(0.15) > 8;
@@ -1007,6 +1036,21 @@ function generateWorld(input, opts, log) {
       }
       let hmax = 0; for (const k of cells) if (out[k] > hmax) hmax = out[k];
       return { hcol: out, hmax, lidar: src === 'lidar' };
+    }
+    function renderStands(pl) { // terraced stands following the lidar, solid, open to the sky; low cells (field, concourse) stay terrain
+      const { cells, m, w, h, x0, z0, stands, wall } = pl;
+      const Hb = k => { const v = stands[k]; return v >= 3.5 ? Math.round(v) : 0; };
+      for (const k of cells) {
+        const H = Hb(k); if (!H) continue; const lx = k % w, lz = (k / w) | 0, X = lx + x0, Z = lz + z0, gi = Z * S + X; if (wl[gi] !== -999) continue;
+        bldMask[gi] = 1; const g = top[gi];
+        const nb = [[lx - 1, lz], [lx + 1, lz], [lx, lz - 1], [lx, lz + 1]].map(([a, b]) => a < 0 || b < 0 || a >= w || b >= h || !m[b * w + a] ? -1 : Hb(b * w + a));
+        const outer = nb.some(v => v === -1);
+        for (let y = 1; y <= H; y++) {
+          const exposed = nb.some(v => v !== -1 && v < y) && !outer; // facing into the bowl: seating
+          ops.add(X, g + y, Z, outer ? (y % 4 === 2 && y < H - 1 ? B.glass : wall) : y === H ? (exposed ? B.smooth_stone : B.light_gray_concrete) : exposed ? B.smooth_stone : B.light_gray_concrete, 0);
+        }
+        if (outer) ops.add(X, g + H + 1, Z, wall, 0); // parapet around the rim
+      }
     }
     function renderTower(pl) { // curtain-wall tower: per-column height, glass between mullions, a floor every 4 blocks, setbacks with parapets
       const { cells, m, w, h, x0, z0, base, hcol, wall, glass, roof } = pl, ST = 4, style = pl.style || 'curtain', P = pl.pitch || 4, baseMat = pl.baseMat || wall;
@@ -1090,6 +1134,64 @@ function generateWorld(input, opts, log) {
       if (pave[i] === 1 || (pave[i] === 2 && d > 0.2) || d > 0.35) { mat[i] = pave[i] === 2 && d <= 0.35 ? B.polished_andesite : B.smooth_stone; nPaved++; }
     }
     if (nPaved) log(`Paved plazas and downtown lots: ${(nPaved / 1e4).toFixed(1)} ha`);
+  }
+  // ---------- sports fields (painted lines) and airports (runways, taxiways, aprons with their markings)
+  {
+    const FONT = { 0: ['111', '101', '101', '101', '111'], 1: ['010', '110', '010', '010', '111'], 2: ['111', '001', '111', '100', '111'], 3: ['111', '001', '011', '001', '111'], 4: ['101', '101', '111', '001', '001'],
+      5: ['111', '100', '111', '001', '111'], 6: ['111', '100', '111', '101', '111'], 7: ['111', '001', '010', '010', '010'], 8: ['111', '101', '111', '101', '111'], 9: ['111', '101', '111', '001', '111'], L: ['100', '100', '100', '100', '111'], R: ['110', '101', '110', '101', '101'], C: ['111', '100', '100', '100', '111'] };
+    const cellsOf = pts => { let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (const [x, z] of pts) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+      x0 = Math.max(0, Math.floor(x0)); z0 = Math.max(0, Math.floor(z0)); const w = Math.min(S, Math.ceil(x1) + 1) - x0, h = Math.min(S, Math.ceil(z1) + 1) - z0; if (w <= 0 || h <= 0 || w * h > 9e6) return [];
+      const mm = new Uint8Array(w * h); fillPolygon(mm, w, h, pts.map(([x, z]) => [x - x0, z - z0]), 1); const out = []; for (let k = 0; k < w * h; k++) if (mm[k]) out.push((z0 + ((k / w) | 0)) * S + x0 + (k % w)); return out; };
+    const axes = pts => { // principal axis of a shape: center, long unit vector u, right-hand v, half-length, half-width
+      let cx = 0, cz = 0; for (const [x, z] of pts) { cx += x; cz += z; } cx /= pts.length; cz /= pts.length; let sxx = 0, szz = 0, sxz = 0; for (const [x, z] of pts) { sxx += (x - cx) ** 2; szz += (z - cz) ** 2; sxz += (x - cx) * (z - cz); }
+      const th = 0.5 * Math.atan2(2 * sxz, sxx - szz), ux = Math.cos(th), uz = Math.sin(th), vx = -uz, vz = ux; let Lh = 0, Wh = 0; for (const [x, z] of pts) { Lh = Math.max(Lh, Math.abs((x - cx) * ux + (z - cz) * uz)); Wh = Math.max(Wh, Math.abs((x - cx) * vx + (z - cz) * vz)); }
+      return { cx, cz, ux, uz, vx, vz, Lh, Wh }; };
+    const lineCb = (pts, width, cb) => { const r = Math.max(0.5, width / 2), ri = Math.ceil(r);
+      for (let k = 0; k + 1 < pts.length; k++) { const [ax, az] = pts[k], [bx, bz] = pts[k + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.7));
+        for (let t = 0; t <= n; t++) { const cx = ax + (bx - ax) * t / n, cz = az + (bz - az) * t / n;
+          for (let z = Math.max(0, Math.floor(cz - ri)); z <= Math.min(S - 1, Math.ceil(cz + ri)); z++) for (let x = Math.max(0, Math.floor(cx - ri)); x <= Math.min(S - 1, Math.ceil(cx + ri)); x++) { const dx = x + 0.5 - cx, dz = z + 0.5 - cz; if (dx * dx + dz * dz <= r * r) cb(z * S + x); } } } };
+    const free = i => wl[i] === -999 && !bldMask[i] && roadMask[i] !== 1;
+    let nPitch = 0, nRun = 0;
+    // fields
+    for (const el of osm) { const t = el.tags || {}; if (!(t.leisure === 'pitch' || t.leisure === 'track')) continue;
+      for (const ring of polysOf(el)) { const pts = ring.map(([la, lo]) => PB(la, lo)); const cl = cellsOf(pts); if (cl.length < 30) continue; const A = axes(pts), sp = String(t.sport || ''); nPitch++;
+        const hard = /tennis|basketball|pickleball|volleyball|netball/.test(sp) || /asphalt|concrete|acrylic|hard/.test(t.surface || ''), dirt = /dirt|clay|sand/.test(t.surface || ''), track = t.leisure === 'track' || /athletics|running/.test(sp);
+        const base = track ? B.terracotta : hard ? B.cyan_terracotta : dirt ? B.coarse_dirt : B.grass_block;
+        for (const i of cl) { if (!free(i)) continue; const x = i % S + 0.5, z = ((i / S) | 0) + 0.5, du = (x - A.cx) * A.ux + (z - A.cz) * A.uz, dv = (x - A.cx) * A.vx + (z - A.cz) * A.vz, au = Math.abs(du), av = Math.abs(dv);
+          let line = !track && (Math.abs(au - (A.Lh - 0.8)) < 0.5 || Math.abs(av - (A.Wh - 0.8)) < 0.5);
+          if (/american_football|^football|canadian_football/.test(sp) && !line) { const goal = A.Lh - 0.8 - 9.14; if (au <= goal + 0.3) { const k = (du + goal) / 4.572; if (Math.abs(k - Math.round(k)) * 4.572 < 0.5) line = true; } }
+          else if (/soccer|rugby|lacrosse|field_hockey|hockey/.test(sp) && !line) { if (au < 0.5 || Math.abs(Math.hypot(du, dv) - 9.15) < 0.5) line = true; const pb = A.Lh - 0.8 - 16.5;
+            if (/soccer/.test(sp) && ((Math.abs(au - pb) < 0.5 && av < 20.2) || (au > pb && Math.abs(av - 20.15) < 0.5))) line = true; }
+          if (track && Math.abs(av - A.Wh * 0.5) < 0.4) line = true;
+          mat[i] = line ? B.white_concrete : base; } } }
+    // airports: aprons, then taxiways, then runways on top
+    const AW = { runway: 30, taxiway: 15, taxilane: 10 };
+    const aer = osm.filter(e => e.tags && e.tags.aeroway);
+    for (const el of aer) { const t = el.tags; if (!['apron', 'helipad'].includes(t.aeroway)) continue;
+      for (const ring of polysOf(el)) for (const i of cellsOf(ring.map(([la, lo]) => PB(la, lo)))) { if (wl[i] !== -999 || bldMask[i]) continue; mat[i] = /asphalt/.test(t.surface || '') ? B.polished_deepslate : B.light_gray_concrete; if (!roadMask[i]) roadMask[i] = 2; } }
+    for (const kind of ['taxilane', 'taxiway', 'runway']) for (const el of aer) { const t = el.tags; if (t.aeroway !== kind || el.type !== 'way' || !el.geometry) continue;
+      const pts = el.geometry.map(g => PB(g.lat, g.lon)); if (pts.length < 2) continue;
+      const len = pts.slice(1).reduce((a, p, k) => a + Math.hypot(p[0] - pts[k][0], p[1] - pts[k][1]), 0), Wd = parseFloat(t.width) || (kind === 'runway' ? (len > 2000 ? 45 : len > 1200 ? 30 : 23) : AW[kind]);
+      const surf = kind === 'runway' && /concrete/.test(t.surface || '') ? B.light_gray_concrete : B.polished_deepslate;
+      if (kind !== 'runway') { const tmp = []; lineCb(pts, Wd, i => tmp.push(i)); for (const i of tmp) if (wl[i] === -999 && !bldMask[i]) { mat[i] = surf; if (!roadMask[i]) roadMask[i] = 2; }
+        const c = []; lineCb(pts, 1, i => c.push(i)); for (const i of c) if (wl[i] === -999 && !bldMask[i]) mat[i] = B.yellow_concrete; continue; }
+      nRun++; const [ax, az] = pts[0], [bx, bz] = pts[pts.length - 1], L = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / L, uz = (bz - az) / L, vx = -uz, vz = ux, Wh = Wd / 2;
+      const ends = String(t.ref || '').split('/').map(x => x.trim().toUpperCase());
+      const digitAt = (str, a, vv) => { // runway designator, read by a pilot approaching along the runway: 5x3 font, 6 m rows, 3 m columns
+        const chars = str.replace(/[^0-9LRC]/g, '').slice(0, 3).split(''); if (!chars.length || a < 0 || a >= 30) return false;
+        const totalW = chars.length * 9 + (chars.length - 1) * 3, c0 = -totalW / 2, off = vv - c0; if (off < 0 || off >= totalW) return false;
+        const ci = Math.floor(off / 12), inC = off - ci * 12; if (inC >= 9) return false; const col = Math.floor(inC / 3), row = 4 - Math.floor(a / 6);
+        const g = FONT[chars[ci]]; return !!(g && g[row] && g[row][col] === '1'); };
+      const tmp = []; lineCb([[ax, az], [bx, bz]], Wd, i => tmp.push(i));
+      for (const i of tmp) { if (wl[i] !== -999 || bldMask[i]) continue; const x = i % S + 0.5, z = ((i / S) | 0) + 0.5, du = (x - ax) * ux + (z - az) * uz, dv = (x - ax) * vx + (z - az) * vz;
+        if (du < -1 || du > L + 1 || Math.abs(dv) > Wh) continue; let paint = false;
+        if (Math.abs(Math.abs(dv) - (Wh - 1)) < 0.5) paint = true; // edge lines
+        const e = Math.min(du, L - du), fromA = du < L - du;
+        if (e >= 6 && e < 36 && Math.abs(dv) < Wh - 3 && Math.floor((dv + Wh) / 3) % 2 === 0) paint = true; // threshold stripes
+        if (e >= 42 && e < 72) paint = paint || (fromA ? digitAt(ends[0] || '', e - 42, dv) : digitAt(ends[1] || '', e - 42, -dv)); // numbers
+        if (e >= 80 && Math.abs(dv) < 0.6 && (Math.floor(du / 20) % 2 === 0)) paint = true; // centerline dashes
+        mat[i] = paint ? B.white_concrete : surf; if (!roadMask[i]) roadMask[i] = 2; } }
+    if (nPitch || nRun) log(`Sports fields: ${nPitch}${nRun ? `, runways: ${nRun}` : ''}`);
   }
   // ---------- trees
   let nT = 0;

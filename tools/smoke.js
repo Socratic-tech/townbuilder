@@ -38,16 +38,26 @@ const osm = [
   way({ 'building:part': 'yes', height: '180' }, sq(400, 120, 18)),
   way({ 'building:part': 'yes', height: '420' }, sq(400, 120, 9)),
   way({ building: 'house' }, sq(80, 120, 6)),
+  // airport: runway 10/28 with a taxiway and apron; a football stadium with its field
+  way({ aeroway: 'runway', ref: '10/28', width: '30' }, [[20, 30], [480, 30]]),
+  way({ aeroway: 'taxiway' }, [[60, 50], [440, 50]]),
+  way({ aeroway: 'apron' }, [[200, 55], [300, 55], [300, 75], [200, 75], [200, 55]]),
+  way({ building: 'stadium', leisure: 'stadium', name: 'Test Stadium' }, sq(250, 160, 30)),
+  way({ leisure: 'pitch', sport: 'american_football' }, [[226, 136], [274, 136], [274, 184], [226, 184], [226, 136]].map(([x, z]) => [x, z])),
 ];
 const logs = [];
 const opts = format => ({ name: "Smoke Test", format, towers: "fit", dryTwin: true, deflateRaw: b => zlib.deflateRawSync(b), zlib: b => zlib.deflateSync(b), gzip: b => zlib.gzipSync(b), features: { roads: true, buildings: true, trees: false, signs: true } });
 let fail = 0;
 for (const format of ['bedrock', 'java']) {
   const t0 = Date.now(); logs.length = 0;
-  const res = C.generateWorld({ area, elev: Float32Array.from(elev), bathy: null, osm, fema: [], canopy: null, tour: [], lidar: null }, opts(format), m => logs.push(m));
+  // synthetic lidar over the stadium: stands 4-18 m rising outward around a field at ground level
+  const lx = [], lz = [], le = []; for (let z = 130; z < 190; z++) for (let x = 220; x < 280; x++) { const r = Math.max(Math.abs(x - 250), Math.abs(z - 160)); const H = r < 22 ? 0.2 : 4 + (r - 22) * 1.7; lx.push(x + 0.5); lz.push(z + 0.5); le.push(elev[z * S + x] + H); }
+  const gl = []; for (let k = 0; k < 2000; k++) { const x = Math.floor(Math.random() * S), z = Math.floor(Math.random() * S); gl.push([x + 0.5, z + 0.5, elev[z * S + x]]); }
+  const lidar = { n: lx.length, x: Float32Array.from(lx), z: Float32Array.from(lz), e: Float32Array.from(le), gn: gl.length, gx: Float32Array.from(gl.map(g => g[0])), gz: Float32Array.from(gl.map(g => g[1])), ge: Float32Array.from(gl.map(g => g[2])) };
+  const res = C.generateWorld({ area, elev: Float32Array.from(elev), bathy: null, osm, fema: [], canopy: null, tour: [], lidar }, opts(format), m => logs.push(m));
   const dir = path.join(out, format); fs.rmSync(dir, { recursive: true, force: true });
   for (const [p, d] of Object.entries(res.files)) { const fp = path.join(dir, p); fs.mkdirSync(path.dirname(fp), { recursive: true }); fs.writeFileSync(fp, d); }
-  const need = [/Roads: .*\((\d+) raised/, /tall building/, /Buildings: [1-9]/, /elevated platforms/, /Street signs: [1-9]/];
+  const need = [/Roads: .*\((\d+) raised/, /tall building/, /Buildings: [1-9]/, /elevated platforms/, /Street signs: [1-9]/, /Open-air stadiums and grandstands: 1/, /Sports fields: 1, runways: 1/];
   const raised = +((logs.join('\n').match(/\((\d+) raised/) || [])[1] || 0);
   const bad = need.filter(r => !logs.some(l => r.test(l))).map(String);
   if (raised < 2) bad.push('expected the overpass and the elevated rail to be raised, got ' + raised);
