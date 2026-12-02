@@ -4,8 +4,8 @@ Turn any U.S. town into a Minecraft Education world built from real data, right 
 
 - **Terrain** from USGS 3DEP 1 m lidar (1 block = 1 meter)
 - **Rivers, lakes and Great Lakes depths** (NOAA bathymetry for Lakes Superior, Michigan, Huron, St. Clair, Erie, Ontario)
-- **Cities:** skyscrapers at their measured heights (lidar, or OpenStreetMap 3D building parts), with setbacks and glass curtain walls. Towers taller than Minecraft's sky limit are either shortened to fit (only heights above 100 m are compressed, so their order is kept) or cut off, the teacher's choice
-- **City streets:** lane counts and dashed lane lines, overpasses and viaducts that clear the roads and rails beneath them, railways and elevated lines (like Chicago's L) with real rails, tunnels and lower levels left out
+- **Cities:** skyscrapers at their measured heights (lidar, or OpenStreetMap 3D building parts), with setbacks, storefront ground floors and varied window styles; OpenStreetMap building colors and materials are used where mapped. Towers taller than Minecraft's sky limit are either shortened to fit (only heights above 100 m are compressed, so their order is kept) or cut off, the teacher's choice
+- **City streets:** crosswalks at intersections, two-sided street signs on posts, paved plazas and downtown lots, lane counts and dashed lane lines, overpasses and viaducts that clear the roads and rails beneath them, railways and elevated lines (like Chicago's L) as open steel structures with real rails, station platforms and stairs, tunnels and lower levels left out
 - **Opt-in: measured shoreline lake bottom** from USACE/NOAA topobathy lidar (1 m detail, about 1 km offshore; newest survey wins)
 - **Opt-in: Michigan inland lake depths** from Michigan DNR Inland Lake Contours (State of Michigan open data)
 - **Roads, sidewalks, bridges, docks, parking** from OpenStreetMap

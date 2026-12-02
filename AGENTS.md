@@ -97,18 +97,27 @@ The sections run in this order. Search for the `// ---------- ` comments.
    - shoulder taper and lane lines;
    - road surface is `polished_deepslate`, so the full block matches the slab; parking lots use polished andesite, sidewalks smooth stone.
 6. **Railways:** ground track gets gravel ballast plus `rail` blocks; trams are set into the road; tunnels and lower levels are skipped.
-7. **Bridges / overpasses / elevated rail:**
+7. **Crosswalks:** zebra stripes on each street just outside its intersections (`crossMask`).
+8. **Bridges / overpasses / elevated rail:**
    - Each bridge's deck starts from its end heights, then is lifted (max grade 0.2 block/m) to clear water (`wl + 2`) and roads or rails that **really cross its centerline** away from its ends (`segX`).
    - Ends that join other bridge segments stay elevated (viaduct chains, like Chicago's L), and dead ends count as grounded.
-   - Piers every ~14 m.
-8. **Buildings (two passes, `planOne` then render):**
-   - **Matching:** FEMA footprints first; OSM tags attach when sizes are similar. A **tall** OSM building (height > 30 m or ≥ 8 levels) that is much bigger than the FEMA pieces inside it replaces them.
+   - **Rail bridges are placed first** (`railDeck` map), then everything else. They're built as an open steel structure: a bed under each track, a girder beneath it, a gap between the tracks, slab catwalks with iron-bar railings, and paired columns with cross beams every 12 m, never in the roadway.
+   - **Elevated station platforms** (`railway=platform`) sit beside the track deck at platform level, with a yellow edge on the track side, railings, a canopy and posts.
+   - **Walkways and stairs** that end next to a rail deck meet it at platform level. `highway=steps` bridges are straight half-step staircases with no piers. Walkways get slim posts; road bridges get 2×2 stone piers every 14 m.
+   - Ways with a negative `level` (underground pedway stairs) are skipped.
+9. **Buildings (two passes, `planOne` then render):**
+   - **Matching:** FEMA footprints first; OSM tags attach when sizes are similar. An OSM building that is much bigger than the FEMA pieces inside it replaces them when it's **tall** (height > 30 m or ≥ 8 levels) **or** the pieces cover under 60% of it.
+   - **Looks:** `building:colour`, `roof:colour` and `building:material` pick the nearest block (`lookOf`, `WALL_RGB`, `ROOF_RGB`).
    - **Heights, ordinary buildings:** eave/ridge from the lidar 15th/90th percentile, a datum offset from ground points, then `renderSimple`.
-   - **Tall or stepped buildings:** `columnHeights` gives per-column heights from OSM `building:part` (height/min_height) or a lidar 2 m grid (75th percentile, then a median filter, then rounding to 4 m floors and a mode filter); `renderTower` draws glass curtain walls with mullions, a floor every 4 blocks, setbacks and parapets.
+   - **Tall or stepped buildings:** `columnHeights` gives per-column heights from OSM `building:part` (height/min_height) or a lidar 2 m grid (75th percentile, then a median filter, then rounding to 4 m floors and a mode filter). `renderTower` draws:
+     - a storefront ground floor and a band above it, in a contrasting stone (`baseMat`);
+     - one of three window styles (`curtain`, `punched`, `ribbon`) with a varied bay width (`pitch`);
+     - a floor every 4 blocks, setbacks and parapets.
    - **Sky limit:** the top usable Y is 317. `towers:'fit'` compresses only the heights above 100 m so the tallest fits (keeping their order); `'cap'` cuts off at the limit.
-9. **Lighthouses, trees** (templates; canopy-driven), **street signs** at intersections, **tour NPC** positions.
-10. **Spawn:** the teacher's pick (flag on the map), then next to tour stop 1, then the center; always on open dry ground. `spawnradius` is set to 0.
-11. **Writers:**
+10. **Paving:** plazas and squares are always paved. Commercial/industrial land and leftover bare ground are paved where building density is high (bilinear on an 8 m grid); parks and other green land stay grass.
+11. **Lighthouses, trees** (templates; canopy-driven), **street signs** (on an oak fence post, with the name on **both** sides; may stand on sidewalks), **tour NPC** positions.
+12. **Spawn:** the teacher's pick (flag on the map), then next to tour stop 1, then the center; always on open dry ground. `spawnradius` is set to 0.
+13. **Writers:**
    - **Bedrock:** LevelDB written directly (no Chunker needed); see the format notes below.
    - **Java:** Anvil region files (an "Advanced" option on the page).
 
@@ -117,6 +126,7 @@ Block states are written in **Java naming** (`st(name, props)`); `bedrockOf()` m
 - `oak_door` → `wooden_door` (direction: E0 S1 W2 N3), `oak_sign` → `standing_sign`
 - slabs use `minecraft:vertical_half`, and `polished_andesite_slab` → `stone_block_slab3`
 - `rail` → `rail_direction` (0 = north–south, 1 = east–west)
+- `oak_fence` and `iron_bars` → no states
 
 ## Bedrock writer format notes (hard-won; don't "simplify")
 
@@ -162,11 +172,12 @@ Block states are written in **Java naming** (`st(name, props)`); `bedrockOf()` m
 
 **Open items, roughly in priority order:**
 1. **3D preview on the page** after a build, so teachers can rotate and inspect it before downloading. `dev/viewer.js` is a starting point (isometric, painter's algorithm).
-2. **Building colors and materials from OSM** (`building:colour`, `roof:colour`, `building:material`). Towers currently get a random gray, white or black palette.
-3. **Roof shapes from OSM** (`roof:shape`) for houses.
-4. **Water-level slider** (flooding / record lake levels lesson).
-5. **`socratictech.org/townbuilder` still 404s.** The main site is hosted elsewhere; ask John where before acting.
-6. Building whole cities in pieces (server-side or stitched); only if teachers ask for it.
+2. **In-game review of the Dec 2 city fixes** (L structure, platforms, stairs, crosswalks, two-sided signs, paving, façades). Ask John for screenshots.
+3. **Station entrances at street level:** a recognizable entrance where the stairs reach the sidewalk (canopy, sign with the station name from `railway=station`).
+4. **Roof shapes from OSM** (`roof:shape`) for houses.
+5. **Water-level slider** (flooding / record lake levels lesson).
+6. **`socratictech.org/townbuilder` still 404s.** The main site is hosted elsewhere; ask John where before acting.
+7. Building whole cities in pieces (server-side or stitched); only if teachers ask for it.
 
 ## Gotchas
 

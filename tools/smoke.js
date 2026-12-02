@@ -27,6 +27,11 @@ const osm = [
   // elevated rail line: two bridge segments in a chain
   way({ railway: 'subway', bridge: 'yes', layer: '2', name: 'Test L' }, [[20, 450], [250, 450]]),
   way({ railway: 'subway', bridge: 'yes', layer: '2', name: 'Test L' }, [[250, 450], [490, 450]]),
+  // a station: platform beside the elevated tracks, stairs down to the street, and a named cross street for signs/crosswalks
+  way({ railway: 'platform', layer: '2' }, [[200, 455], [280, 455]]),
+  way({ highway: 'steps', bridge: 'yes', layer: '1' }, [[280, 456], [298, 474]]),
+  way({ highway: 'footway' }, [[298, 474], [300, 485]]),
+  way({ highway: 'residential', name: 'Station Street' }, [[150, 380], [150, 280]]),
   // skyscraper mapped with building parts (podium, mid, tower), and a house
   way({ building: 'office', height: '420', name: 'Test Tower' }, sq(400, 120, 30)),
   way({ 'building:part': 'yes', height: '20' }, sq(400, 120, 30)),
@@ -42,7 +47,7 @@ for (const format of ['bedrock', 'java']) {
   const res = C.generateWorld({ area, elev: Float32Array.from(elev), bathy: null, osm, fema: [], canopy: null, tour: [], lidar: null }, opts(format), m => logs.push(m));
   const dir = path.join(out, format); fs.rmSync(dir, { recursive: true, force: true });
   for (const [p, d] of Object.entries(res.files)) { const fp = path.join(dir, p); fs.mkdirSync(path.dirname(fp), { recursive: true }); fs.writeFileSync(fp, d); }
-  const need = [/Roads: .*\((\d+) raised/, /tall building/, /Buildings: [1-9]/];
+  const need = [/Roads: .*\((\d+) raised/, /tall building/, /Buildings: [1-9]/, /elevated platforms/, /Street signs: [1-9]/];
   const raised = +((logs.join('\n').match(/\((\d+) raised/) || [])[1] || 0);
   const bad = need.filter(r => !logs.some(l => r.test(l))).map(String);
   if (raised < 2) bad.push('expected the overpass and the elevated rail to be raised, got ' + raised);

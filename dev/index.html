@@ -942,6 +942,7 @@ function generateWorld(input, opts, log) {
         else drawLineCb(pts, 3, i => pm.add(i)); }
       if (!pm.size) continue; let cx = 0, cz = 0; for (const i of pm) { cx += i % S; cz += (i / S) | 0; } cx /= pm.size; cz /= pm.size;
       const dY = nearDeck([cx, cz], 12); if (dY === -999) continue; const y = dY + 1; nPlat++;
+      for (const i of [...pm]) { const x = i % S; for (const d of [1, -1, S, -S]) { if ((d === 1 && x >= S - 2) || (d === -1 && x < 2)) continue; const j1 = i + d, j2 = i + 2 * d; if (j2 < 0 || j2 >= S * S) continue; if (railDeck[j2] !== -999 && railDeck[j1] === -999 && !pm.has(j1)) pm.add(j1); } } // close the gap to the tracks
       const isP = i => pm.has(i) && railDeck[i] === -999;
       for (const i of pm) {
         if (railDeck[i] !== -999 || bldMask[i]) continue; const x = i % S, z = (i / S) | 0; if (y - top[i] < 3) continue;
@@ -1276,7 +1277,8 @@ function generateWorld(input, opts, log) {
     }
     for (let i = 0; i < S * S; i++) {
       if (roadMask[i] || bldMask[i] || wl[i] !== -999 || pave[i] === 3) continue; const m0 = mat[i]; if (m0 !== B.grass_block && m0 !== B.dirt && m0 !== B.coarse_dirt) continue;
-      const x = i % S, z = (i / S) | 0, d = dens[(z >> 3) * G8 + (x >> 3)];
+      const x = i % S, z = (i / S) | 0, fx = Math.min(G8 - 1.001, Math.max(0, x / 8 - 0.5)), fz = Math.min(G8 - 1.001, Math.max(0, z / 8 - 0.5)), gx = fx | 0, gz = fz | 0, ax = fx - gx, az = fz - gz;
+      const d = dens[gz * G8 + gx] * (1 - ax) * (1 - az) + dens[gz * G8 + gx + 1] * ax * (1 - az) + dens[(gz + 1) * G8 + gx] * (1 - ax) * az + dens[(gz + 1) * G8 + gx + 1] * ax * az; // smooth, no 8 m squares
       if (pave[i] === 1 || (pave[i] === 2 && d > 0.2) || d > 0.35) { mat[i] = pave[i] === 2 && d <= 0.35 ? B.polished_andesite : B.smooth_stone; nPaved++; }
     }
     if (nPaved) log(`Paved plazas and downtown lots: ${(nPaved / 1e4).toFixed(1)} ha`);
