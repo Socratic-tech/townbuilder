@@ -99,10 +99,10 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
 .optin label{display:flex;gap:10px;align-items:flex-start;font-weight:400;margin:8px 0 0;line-height:1.4}
 .optin input{margin-top:3px;flex:none}
 .optin label[hidden]{display:none}
-.wl-row{display:flex;gap:12px;align-items:center;margin:4px 0 0}
-.wl-row input[type=range]{flex:1;accent-color:var(--lake);min-height:28px}
-.wl-row output{min-width:13ch;font-weight:700;font-variant-numeric:tabular-nums;text-align:right}
-.wl-scale{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);margin:0 calc(13ch + 12px) 4px 0}
+.wl-row{display:flex;flex-direction:column;gap:2px;margin:4px 0 0}
+.wl-row output{order:-1;font-weight:700;font-size:17px;font-variant-numeric:tabular-nums}
+.wl-row input[type=range]{width:100%;accent-color:var(--lake);min-height:28px;margin:0}
+.wl-scale{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);margin:0 0 4px}
 .water.draining .wl-row,.water.draining .wl-scale{opacity:.45}
 .spawn-row{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin:0 0 4px}
 .spawn-row p{margin:0;flex:1 1 220px;font-size:14px;color:var(--muted)}
