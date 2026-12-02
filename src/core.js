@@ -1110,6 +1110,28 @@ function generateWorld(input, opts, log) {
     const [bx, bz] = best; const i = bz * S + bx;
     return Object.assign({}, s, { x: bx, y: top[i] + 1, z: bz, n: k + 1 });
   });
+  // ---------- water level (lesson tool): raise to flood, lower, or drain every lake and river. Applied after the town is built,
+  // so flooded streets and buildings stay in place under the water and drained bridges and docks stand over empty channels.
+  let waterNote = null;
+  { const shift = Math.round((+opts.waterShift || 0) * vs), drain = !!opts.drain;
+    if (drain) {
+      let n = 0; for (let i = 0; i < S * S; i++) if (wl[i] !== -999) { wl[i] = -999; n++; }
+      waterNote = 'drained'; log(`Water drained: ${(n / 1e4).toFixed(1)} ha of lake and river bottom exposed`);
+    } else if (shift < 0) {
+      let n = 0; for (let i = 0; i < S * S; i++) if (wl[i] !== -999) { const L = wl[i] + shift; if (top[i] >= L) { wl[i] = -999; n++; } else wl[i] = L; }
+      waterNote = `lowered ${-shift} m`; log(`Water lowered ${-shift} blocks: ${(n / 1e4).toFixed(1)} ha of shoreline and bottom exposed`);
+    } else if (shift > 0) {
+      // flood outward from every water body: a dry cell lower than a neighbor's new level fills to that level (highest level wins)
+      const lev = new Int16Array(S * S).fill(-999), buckets = new Map(); let maxL = -999, minL = 9999;
+      for (let i = 0; i < S * S; i++) if (wl[i] !== -999) { const L = wl[i] + shift; lev[i] = L; if (!buckets.has(L)) buckets.set(L, []); buckets.get(L).push(i); maxL = Math.max(maxL, L); minL = Math.min(minL, L); }
+      let n = 0;
+      for (let L = maxL; L >= minL; L--) { const q = buckets.get(L); if (!q) continue;
+        while (q.length) { const i = q.pop(); if (lev[i] !== L) continue; const x = i % S;
+          for (const j of [x > 0 ? i - 1 : -1, x < S - 1 ? i + 1 : -1, i - S, i + S]) { if (j < 0 || j >= S * S || lev[j] >= L) continue; if (top[j] < L) { if (lev[j] === -999) n++; lev[j] = L; q.push(j); } } } }
+      for (let i = 0; i < S * S; i++) if (lev[i] !== -999) wl[i] = Math.max(wl[i], lev[i]);
+      waterNote = `raised ${shift} m`; log(`Water raised ${shift} blocks: ${(n / 1e4).toFixed(1)} ha of land flooded`);
+    }
+  }
   // ---------- spawn (teacher's pick > first tour stop > center), on open dry ground
   const opsAt = (x, z) => { const L = ops.lists[(z >> 4) * ops.nc + (x >> 4)]; if (!L) return false; const k = ((z & 15) << 4) | (x & 15); for (let j = 0; j < L.n; j += 2) if ((L.a[j] & 255) === k && (L.a[j] >> 8) - 64 > top[z * S + x]) return true; return false; };
   const openSpot = (x0, z0, maxR, avoidRoad) => {
@@ -1175,7 +1197,7 @@ function generateWorld(input, opts, log) {
     }
     return { arrs, ents: ops.ents.get(cz * NC + cx) || [] };
   }
-  const meta = { name, size: S, spawn, spawnFrom, tour, greatLake: great ? great.name : null, refElev: ref, vscale: vs, seaY: SEA, counts: { buildings: nB, trees: nT, signs: nS, lidarHeights: nLidar }, area: { lat: area.lat, lon: area.lon, size: S, zone: area.zone, E0: area.E0, N1: area.N1 } };
+  const meta = { name, size: S, spawn, spawnFrom, water: waterNote, tour, greatLake: great ? great.name : null, refElev: ref, vscale: vs, seaY: SEA, counts: { buildings: nB, trees: nT, signs: nS, lidarHeights: nLidar }, area: { lat: area.lat, lon: area.lon, size: S, zone: area.zone, E0: area.E0, N1: area.N1 } };
   log('Writing chunks…');
   if (opts.format === 'java') writeJava(); else writeBedrockWorld();
   // ---------- Bedrock (.mcworld contents): LevelDB written directly, same layout Chunker produces

@@ -116,8 +116,12 @@ The sections run in this order. Search for the `// ---------- ` comments.
    - **Sky limit:** the top usable Y is 317. `towers:'fit'` compresses only the heights above 100 m so the tallest fits (keeping their order); `'cap'` cuts off at the limit.
 10. **Paving:** plazas and squares are always paved. Commercial/industrial land and leftover bare ground are paved where building density is high (bilinear on an 8 m grid); parks and other green land stay grass.
 11. **Lighthouses, trees** (templates; canopy-driven), **street signs** (on an oak fence post, with the name on **both** sides; may stand on sidewalks), **tour NPC** positions.
-12. **Spawn:** the teacher's pick (flag on the map), then next to tour stop 1, then the center; always on open dry ground. `spawnradius` is set to 0.
-13. **Writers:**
+12. **Water level (lesson tool):** `opts.waterShift` (meters, ±20, times the vertical scale) and `opts.drain`. Applied **after** all features and before spawn:
+    - raising floods outward from every water body (bucket fill, highest level wins), so streets and buildings stay underwater;
+    - lowering drops every water level and dries cells whose bottom is above it;
+    - draining removes all water. `meta.water` records what was done.
+13. **Spawn:** the teacher's pick (flag on the map), then next to tour stop 1, then the center; always on open dry ground. `spawnradius` is set to 0.
+14. **Writers:**
    - **Bedrock:** LevelDB written directly (no Chunker needed); see the format notes below.
    - **Java:** Anvil region files (an "Advanced" option on the page).
 
@@ -159,6 +163,7 @@ Block states are written in **Java naming** (`st(name, props)`); `bedrockOf()` m
 - city towers with setbacks and the sky-limit fit/cap choice;
 - overpasses and elevated rail;
 - opt-in measured shoreline bottom and Michigan inland lake depths;
+- a water-level control (flood, lower or drain);
 - teacher-chosen spawn, tour stops, an ETA display, a "Where it works best" box, the legal footer.
 
 **Benchmarks (live, in a browser):** South Haven 2 km ≈ 90–100 s; Chicago Loop 1 km ≈ 100 s; Chicago 2 km ≈ 60 s when Overpass is responsive.
@@ -175,9 +180,8 @@ Block states are written in **Java naming** (`st(name, props)`); `bedrockOf()` m
 2. **In-game review of the Dec 2 city fixes** (L structure, platforms, stairs, crosswalks, two-sided signs, paving, façades). Ask John for screenshots.
 3. **Station entrances at street level:** a recognizable entrance where the stairs reach the sidewalk (canopy, sign with the station name from `railway=station`).
 4. **Roof shapes from OSM** (`roof:shape`) for houses.
-5. **Water-level slider** (flooding / record lake levels lesson).
-6. **`socratictech.org/townbuilder` still 404s.** The main site is hosted elsewhere; ask John where before acting.
-7. Building whole cities in pieces (server-side or stitched); only if teachers ask for it.
+5. **`socratictech.org/townbuilder` still 404s.** The main site is hosted elsewhere; ask John where before acting.
+6. Building whole cities in pieces (server-side or stitched); only if teachers ask for it.
 
 ## Gotchas
 
