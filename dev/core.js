@@ -1074,7 +1074,7 @@ function generateWorld(input, opts, log) {
       for (const k of cells) {
         const lx = k % w, lz = (k / w) | 0, X = lx + x0, Z = lz + z0, gi = Z * S + X; if (wl[gi] !== -999) continue;
         const H = Hb(k), g = top[gi];
-        if (!H) { if (!roadMask[gi]) mat[gi] = g <= floorY + 1 ? B.grass_block : B.smooth_stone; continue; } // the floor of the bowl is turf (lines painted later); higher open ground is seating laid on the slope
+        if (!H) { if (!roadMask[gi]) mat[gi] = g <= floorY + 1 ? B.grass_block : g % 2 ? B.smooth_stone : B.light_gray_concrete; continue; } // the floor of the bowl is turf (lines painted later); higher open ground is seating laid on the slope
         bldMask[gi] = 1;
         const nbK = [[lx - 1, lz], [lx + 1, lz], [lx, lz - 1], [lx, lz + 1]].map(([a, b]) => inside(a, b) ? b * w + a : -1);
         const outer = nbK.some(j => j < 0), T = g + H;
@@ -1089,7 +1089,7 @@ function generateWorld(input, opts, log) {
         const tallOut = outer && H > 8; // raised stands get a facade with window bands; a dug-in rim just gets a low wall
         for (let y = g + 1; y <= T; y++) {
           const toBowl = !outer && nbTop.some(v => v !== -999 && v < y);
-          ops.add(X, y, Z, outer ? (tallOut && y % 4 === 2 && y < T - 1 ? B.glass : wall) : (toBowl || y === T) ? B.smooth_stone : B.light_gray_concrete, 0);
+          ops.add(X, y, Z, outer ? (tallOut && y % 4 === 2 && y < T - 1 ? B.glass : wall) : y === T ? (T % 2 ? B.smooth_stone : B.light_gray_concrete) : toBowl ? B.smooth_stone : B.light_gray_concrete, 0); // rows of seats alternate shade
         }
         if (outer) { // parapet, left open where a path or road arrives (the gates)
           const gate = [[X - 1, Z], [X + 1, Z], [X, Z - 1], [X, Z + 1]].some(([a, b]) => a >= 0 && b >= 0 && a < S && b < S && roadMask[b * S + a] && !bldMask[b * S + a]);
