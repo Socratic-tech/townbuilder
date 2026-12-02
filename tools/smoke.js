@@ -42,6 +42,7 @@ const osm = [
   way({ building: 'house', 'roof:shape': 'gabled', 'roof:orientation': 'across' }, sq(110, 120, 6)),
   way({ building: 'church', 'roof:shape': 'dome' }, sq(110, 160, 8)),
   way({ building: 'shed', 'roof:shape': 'skillion', 'roof:direction': 'S' }, sq(80, 160, 4)),
+  way({ building: 'house' }, [[40, 150], [64, 150], [64, 159], [51, 159], [51, 176], [40, 176], [40, 150]]), // an L: two gables meeting in a valley
   way({ building: 'retail' }, [[60, 300], [80, 300], [80, 316], [60, 316], [60, 300]]),
   way({ building: 'retail' }, [[420, 300], [440, 300], [440, 320], [420, 320], [420, 300]]),
   // airport: runway 10/28 with a taxiway and apron; a football stadium with its field

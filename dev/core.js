@@ -994,7 +994,7 @@ function generateWorld(input, opts, log) {
       const ang = parseFloat(o['roof:angle']); if (ang > 5 && ang < 75) rp = Math.tan(ang * Math.PI / 180);
       const dirT = o['roof:direction'], ori = String(o['roof:orientation'] || '');
       if (dirT != null) { const COMP = { N: 0, NNE: 22.5, NE: 45, ENE: 67.5, E: 90, ESE: 112.5, SE: 135, SSE: 157.5, S: 180, SSW: 202.5, SW: 225, WSW: 247.5, W: 270, WNW: 292.5, NW: 315, NNW: 337.5 };
-        const deg = isFinite(parseFloat(dirT)) ? parseFloat(dirT) : COMP[String(dirT).trim().toUpperCase()]; if (deg != null) { const a = deg * Math.PI / 180; ridgeX = Math.abs(Math.cos(a)) >= Math.abs(Math.sin(a)); pl.fall = [Math.sin(a), -Math.cos(a)]; } }
+        const deg = isFinite(parseFloat(dirT)) ? parseFloat(dirT) : COMP[String(dirT).trim().toUpperCase()]; if (deg != null) { const a = deg * Math.PI / 180; ridgeX = Math.abs(Math.cos(a)) >= Math.abs(Math.sin(a)); pl.fall = [Math.sin(a), -Math.cos(a)]; pl.ridgeFixed = true; } }
       if (ridgeX == null) { let sx = 0, sz = 0, mx = 0, mz = 0; for (const k of cells) { mx += k % w; mz += (k / w) | 0; } mx /= area; mz /= area; for (const k of cells) { sx += (k % w - mx) ** 2; sz += (((k / w) | 0) - mz) ** 2; }
         ridgeX = sx >= sz; if (ori === 'across') ridgeX = !ridgeX; }
       Object.assign(pl, { story, floors, flat, cap, hmax: story * floors, shape, ridgeX, rp }); return pl;
@@ -1057,6 +1057,27 @@ function generateWorld(input, opts, log) {
         const ax = 0.5 * Math.atan2(s2, c2); return { shape: 'gabled', ridgeX: Math.hypot(c2 / N, s2 / N) >= 0.6 ? Math.abs(Math.sin(ax)) >= Math.abs(Math.cos(ax)) : null }; } // slopes falling along z: the ridge runs along x
       return null;
     }
+    // Split a house outline into up to 4 overlapping rectangular wings (largest first, then whichever covers most of what's left);
+    // null when one rectangle is the house, or the outline is turned or irregular (then one ridge over the whole outline).
+    function wingsOf(pl) {
+      const { m, w, h, cells } = pl, A = cells.length; if (A > 4000 || A < 40) return null;
+      const cov = new Uint8Array(w * h), out = [], ps = new Int32Array((w + 1) * (h + 1));
+      const cands = [], hg = new Int16Array(w); // every maximal all-inside rectangle (histogram method)
+      for (let z = 0; z < h; z++) { for (let x = 0; x < w; x++) hg[x] = m[z * w + x] ? hg[x] + 1 : 0;
+        const stk = []; for (let x = 0; x <= w; x++) { const hv = x < w ? hg[x] : 0; let left = x;
+          while (stk.length && stk[stk.length - 1][1] >= hv) { const [l, ht] = stk.pop(); if (ht >= 3 && x - l >= 3) cands.push([l, z - ht + 1, x - 1, z]); left = l; }
+          stk.push([left, hv]); } }
+      if (!cands.length) return null;
+      for (let it = 0; it < 4; it++) {
+        for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) ps[(z + 1) * (w + 1) + x + 1] = ps[z * (w + 1) + x + 1] + ps[(z + 1) * (w + 1) + x] - ps[z * (w + 1) + x] + (m[z * w + x] && !cov[z * w + x] ? 1 : 0);
+        const un = ([a, b, c, d]) => ps[(d + 1) * (w + 1) + c + 1] - ps[b * (w + 1) + c + 1] - ps[(d + 1) * (w + 1) + a] + ps[b * (w + 1) + a];
+        let best = null, bs = 0; for (const r of cands) { const u = un(r); if (u > bs) { bs = u; best = r; } }
+        if (!best || bs < Math.max(12, 0.1 * A)) break;
+        if (!out.length && bs < 0.55 * A) return null; // no big rectangle: a turned or irregular outline
+        const [a, b, c, d] = best; out.push({ x0: a, z0: b, x1: c, z1: d, ax: c - a >= d - b }); for (let z = b; z <= d; z++) for (let x = a; x <= c; x++) cov[z * w + x] = 1;
+        let left = 0; for (const k of cells) if (!cov[k]) left++; if (left < 0.08 * A) break; }
+      return out.length >= 2 ? out : null;
+    }
     // Per-cell roof rise in blocks, stair facing and gable-end walls for a pitched roof.
     function roofPlan(pl) {
       const { cells, m, w, h, cap } = pl, shape = pl.shape || 'hipped', inside = (x, z) => x >= 0 && z >= 0 && x < w && z < h && m[z * w + x];
@@ -1068,7 +1089,14 @@ function generateWorld(input, opts, log) {
       cx /= cells.length; cz /= cells.length; let R = 0; for (const k of cells) R = Math.max(R, Math.hypot(k % w - cx, ((k / w) | 0) - cz)); R += 0.5;
       const P = span => pl.rp > 0 ? pl.rp : Math.max(0.5, Math.min(1, cap / Math.max(1, span))); // at most one block up per block, so the stairs stay continuous
       const round = ['dome', 'onion', 'cone'].includes(shape), gableLike = ['gabled', 'gambrel', 'round', 'halfhipped', 'skillion'].includes(shape); // walls fill the triangle (or slope) at the ends
-      for (const k of cells) { const a = across(k), d4 = Math.min(dN[k], dS[k], dW[k], dE[k]), r = Math.hypot(k % w - cx, ((k / w) | 0) - cz) / R; let v;
+      // L, T and U shaped houses: one gable per wing, the highest wing wins where they meet (the valleys), as Arnis's roof_wings does
+      const wings = ['gabled', 'gambrel', 'round', 'halfhipped'].includes(shape) && !pl.fall && pl.ridgeFixed !== true ? wingsOf(pl) : null, gAxis = new Uint8Array(w * h), won = new Int8Array(w * h).fill(-1);
+      if (wings) for (const k of cells) { const x = k % w, z = (k / w) | 0; let bv = -1, bi = -1;
+        wings.forEach((W, i) => { if (x < W.x0 || x > W.x1 || z < W.z0 || z > W.z1) return; const a = W.ax ? Math.min(z - W.z0, W.z1 - z) : Math.min(x - W.x0, W.x1 - x), half = W.ax ? (W.z1 - W.z0) / 2 : (W.x1 - W.x0) / 2;
+          let v; if (shape === 'round') v = Math.max(cap, half * 0.6) * Math.sqrt(Math.max(0, 1 - (1 - a / Math.max(1, half)) ** 2)); else if (shape === 'gambrel') { const t = half * 0.45, pp = cap / Math.max(1, 1.7 * t + 0.45 * (half - t)); v = pp * (a <= t ? 1.7 * a : 1.7 * t + 0.45 * (a - t)); } else v = P(Math.floor(half)) * a;
+          if (v > bv) { bv = v; bi = i; } });
+        if (bi >= 0) { raw[k] = Math.min(bv, Math.max(cap, 1)); won[k] = bi; const W = wings[bi]; if (W.ax ? (x === W.x0 && !inside(x - 1, z)) || (x === W.x1 && !inside(x + 1, z)) : (z === W.z0 && !inside(x, z - 1)) || (z === W.z1 && !inside(x, z + 1))) gAxis[k] = W.ax ? 1 : 2; } }
+      for (const k of cells) { if (won[k] >= 0) continue; const a = across(k), d4 = Math.min(dN[k], dS[k], dW[k], dE[k]), r = Math.hypot(k % w - cx, ((k / w) | 0) - cz) / R; let v;
         if (shape === 'gabled') v = P(mxA) * a;
         else if (shape === 'halfhipped') v = Math.min(P(mxA) * a, P(mxA) * (along(k) + mxA * 0.5));
         else if (shape === 'gambrel') { const t = mxA * 0.45, pp = cap / Math.max(1, 1.7 * t + 0.45 * (mxA - t)); v = pp * (a <= t ? 1.7 * a : 1.7 * t + 0.45 * (a - t)); }
@@ -1083,9 +1111,9 @@ function generateWorld(input, opts, log) {
       const rise = new Int16Array(w * h).fill(-1); for (const k of cells) rise[k] = Math.max(0, Math.round(raw[k]));
       const face = new Int8Array(w * h).fill(-1), gable = new Uint8Array(w * h), at = (x, z) => inside(x, z) ? rise[z * w + x] : -1;
       for (const k of cells) { const x = k % w, z = (k / w) | 0, r0 = rise[k], nb = [at(x, z - 1), at(x, z + 1), at(x - 1, z), at(x + 1, z)]; // N S W E
-        if (gableLike && rise[k] > 0 && (RX ? (!inside(x - 1, z) || !inside(x + 1, z)) : (!inside(x, z - 1) || !inside(x, z + 1)))) gable[k] = 1;
+        if (wings ? gAxis[k] && rise[k] > 0 : gableLike && rise[k] > 0 && (RX ? (!inside(x - 1, z) || !inside(x + 1, z)) : (!inside(x, z - 1) || !inside(x, z + 1)))) gable[k] = wings ? gAxis[k] : RX ? 1 : 2;
         if (round) continue;
-        let lo = -1, lv = 99; for (let q = 0; q < 4; q++) { if (gable[k] && (RX ? q >= 2 : q < 2)) continue; if (nb[q] < r0 && nb[q] < lv) { lv = nb[q]; lo = q; } }
+        let lo = -1, lv = 99; for (let q = 0; q < 4; q++) { if (gable[k] === 1 && q >= 2 || gable[k] === 2 && q < 2) continue; if (nb[q] < r0 && nb[q] < lv) { lv = nb[q]; lo = q; } }
         if (lo >= 0 && nb[lo ^ 1] >= r0) face[k] = lo ^ 1; } // stairs face up the slope, away from the lower side
       return { rise, face, gable };
     }
