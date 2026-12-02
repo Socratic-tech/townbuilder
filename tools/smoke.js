@@ -1,0 +1,55 @@
+// Offline smoke test for src/core.js: synthetic terrain, river, roads, an overpass, an elevated rail line,
+// a skyscraper with OSM building parts, and a house. Builds Bedrock and Java worlds and checks the logs.
+// Usage: node tools/smoke.js [outDir]      (no network needed)
+const fs = require('fs'), path = require('path'), zlib = require('zlib');
+const C = require('../src/core.js');
+const out = process.argv[2] || path.join(require('os').tmpdir(), 'townbuilder-smoke');
+const area = C.makeArea(42.2917, -85.5872, 512), S = area.size;
+const elev = new Float32Array(S * S);
+for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
+  const river = z >= 236 && z <= 268;
+  elev[z * S + x] = river ? 245 : 250 + 6 * Math.sin(x / 90) * Math.cos(z / 120) + (z > 268 ? 0 : 0.5);
+}
+const ll = (x, z) => { const [lat, lon] = C.toLatLon(area, x, z); return { lat, lon }; };
+const way = (tags, pts) => ({ type: 'way', tags, geometry: pts.map(([x, z]) => ll(x, z)) });
+const sq = (cx, cz, r) => [[cx - r, cz - r], [cx + r, cz - r], [cx + r, cz + r], [cx - r, cz + r], [cx - r, cz - r]];
+const osm = [
+  way({ natural: 'water', water: 'river', name: 'Test River' }, [[-20, 236], [S + 20, 236], [S + 20, 268], [-20, 268], [-20, 236]]),
+  // N-S street with a river bridge
+  way({ highway: 'residential', name: 'Main Street' }, [[150, 20], [150, 225]]),
+  way({ highway: 'residential', name: 'Main Street', bridge: 'yes', layer: '1' }, [[150, 225], [150, 280]]),
+  way({ highway: 'residential', name: 'Main Street' }, [[150, 280], [150, 490]]),
+  // E-W four-lane road on land, and a street that crosses over it on a bridge
+  way({ highway: 'primary', name: 'Center Avenue', lanes: '4' }, [[10, 380], [500, 380]]),
+  way({ highway: 'secondary', name: 'Overpass Road' }, [[330, 290], [330, 340]]),
+  way({ highway: 'secondary', name: 'Overpass Road', bridge: 'yes', layer: '1' }, [[330, 340], [330, 420]]),
+  way({ highway: 'secondary', name: 'Overpass Road' }, [[330, 420], [330, 490]]),
+  // elevated rail line: two bridge segments in a chain
+  way({ railway: 'subway', bridge: 'yes', layer: '2', name: 'Test L' }, [[20, 450], [250, 450]]),
+  way({ railway: 'subway', bridge: 'yes', layer: '2', name: 'Test L' }, [[250, 450], [490, 450]]),
+  // skyscraper mapped with building parts (podium, mid, tower), and a house
+  way({ building: 'office', height: '420', name: 'Test Tower' }, sq(400, 120, 30)),
+  way({ 'building:part': 'yes', height: '20' }, sq(400, 120, 30)),
+  way({ 'building:part': 'yes', height: '180' }, sq(400, 120, 18)),
+  way({ 'building:part': 'yes', height: '420' }, sq(400, 120, 9)),
+  way({ building: 'house' }, sq(80, 120, 6)),
+];
+const logs = [];
+const opts = format => ({ name: 'Smoke Test', format, towers: 'fit', deflateRaw: b => zlib.deflateRawSync(b), zlib: b => zlib.deflateSync(b), gzip: b => zlib.gzipSync(b), features: { roads: true, buildings: true, trees: false, signs: true } });
+let fail = 0;
+for (const format of ['bedrock', 'java']) {
+  const t0 = Date.now(); logs.length = 0;
+  const res = C.generateWorld({ area, elev: Float32Array.from(elev), bathy: null, osm, fema: [], canopy: null, tour: [], lidar: null }, opts(format), m => logs.push(m));
+  const dir = path.join(out, format); fs.rmSync(dir, { recursive: true, force: true });
+  for (const [p, d] of Object.entries(res.files)) { const fp = path.join(dir, p); fs.mkdirSync(path.dirname(fp), { recursive: true }); fs.writeFileSync(fp, d); }
+  const need = [/Roads: .*\((\d+) raised/, /tall building/, /Buildings: [1-9]/];
+  const raised = +((logs.join('\n').match(/\((\d+) raised/) || [])[1] || 0);
+  const bad = need.filter(r => !logs.some(l => r.test(l))).map(String);
+  if (raised < 2) bad.push('expected the overpass and the elevated rail to be raised, got ' + raised);
+  if (format === 'bedrock' && !res.files['level.dat']) bad.push('missing level.dat');
+  console.log(`${format}: ${((Date.now() - t0) / 1000).toFixed(1)} s, ${Object.keys(res.files).length} files -> ${dir}`);
+  logs.forEach(l => console.log('   ' + l));
+  if (bad.length) { fail++; console.log('   FAIL:', bad.join('; ')); }
+}
+console.log(fail ? 'SMOKE TEST FAILED' : 'smoke test passed');
+process.exit(fail ? 1 : 0);

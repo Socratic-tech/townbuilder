@@ -34,6 +34,9 @@ Everything runs in the browser; nothing is uploaded anywhere.
 
 Data: USGS 3DEP (elevation and lidar point clouds via the Entwine/AWS public dataset, decoded with laz-perf), AWS Terrain Tiles (backup elevation), NOAA NCEI Great Lakes Bathymetry, USACE NCMP / NOAA topobathy lidar (NOAA Digital Coast, Entwine on AWS), Michigan DNR Inland Lake Contours, © OpenStreetMap contributors (ODbL), FEMA/ORNL USA Structures, MRLC NLCD Tree Canopy.
 
+
+For coding agents and contributors, see `AGENTS.md`: architecture, data sources, the Bedrock format notes, and how to test. `node tools/smoke.js` runs an offline smoke test, and `python3 tools/bedrock/check_world.py <world>` checks a Bedrock world's database.
+
 ## Legal
 NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
 Minecraft and Minecraft Education are trademarks of Microsoft Corporation and are owned solely by Microsoft and Mojang; all rights to them belong to their owners. Town Builder is an independent, free educational tool provided as-is, without warranty. Map and elevation data belong to their providers and are used under their respective licenses (OpenStreetMap data © OpenStreetMap contributors, ODbL).
