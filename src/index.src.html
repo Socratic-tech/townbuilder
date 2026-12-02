@@ -230,7 +230,7 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
               <legend>Lake bottoms</legend>
               <p class="step-note" id="bottomNote">Lake depths come from NOAA's Great Lakes depth map, which shows the general shape of the bottom (about one reading every 90 m).</p>
               <label id="tbWrap"><input type="checkbox" id="fTopobathy"> <span>Measured shoreline bottom: sandbars, harbor and river channels from Army Corps and NOAA airborne lidar (1 m detail, out to about 1 km from shore). Adds 1–3 minutes.</span></label>
-              <label id="lcWrap"><input type="checkbox" id="fLakeContours"> <span>Michigan inland lake depths from DNR lake maps (many surveyed decades ago, so expect some change since).</span></label>
+              <label id="lcWrap"><input type="checkbox" id="fLakeContours"> <span>Michigan inland lake depths from DNR lake maps, shaped into smooth bowls down to each lake's recorded deepest point (many surveyed decades ago, so expect some change since).</span></label>
             </fieldset>
           </section>
           <section class="grp">
@@ -584,28 +584,23 @@ async function fetchTopobathy(area, report) {
 }
 // Opt-in (Michigan): inland lake depth maps — Michigan DNR / IFR Inland Lake Contours (ArcGIS Online, CORS-enabled).
 // Each contour is a closed line at MinDepth (feet). Inside a contour the bottom lies between it and the next deeper one.
-const MI_CONTOURS = 'https://services3.arcgis.com/Jdnp1TjADvSDxMAX/arcgis/rest/services/DNRHydrologyOPENDATA/FeatureServer/1';
-async function fetchLakeContours(area) {
-  const [s0, w0, n0, e0] = area.bboxLL; const feats = []; let offset = 0;
-  for (let page = 0; page < 40; page++) {
-    const u = `${MI_CONTOURS}/query?where=1%3D1&geometry=${w0},${s0},${e0},${n0}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=MinDepth,Name,NewKey&returnGeometry=true&outSR=4326&f=json&resultOffset=${offset}&resultRecordCount=2000`;
-    const j = await retry(async () => { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); const d = await r.json(); if (d.error) throw new Error(d.error.message || 'query error'); return d; }, 3, 'Michigan lake maps');
-    const f = j.features || []; feats.push(...f);
-    if (!j.exceededTransferLimit || !f.length) break; offset += f.length;
-  }
-  const byLake = new Map();
-  for (const f of feats) { const a = f.attributes || {}, d = +a.MinDepth; if (!isFinite(d)) continue; const k = a.NewKey || a.Name || '?'; if (!byLake.has(k)) byLake.set(k, []); byLake.get(k).push({ d, name: a.Name || '', paths: (f.geometry && (f.geometry.paths || f.geometry.rings)) || [] }); }
-  const FT = 0.3048, out = [];
-  for (const list of byLake.values()) {
-    const levels = [...new Set(list.map(c => c.d))].sort((x, y) => x - y);
-    for (const c of list) {
-      if (c.d < 0) continue; // the 0 ft line is the shoreline: inside it the bottom is between 0 and the first contour
-      const k = levels.indexOf(c.d), next = k + 1 < levels.length ? levels[k + 1] : c.d + (k > 0 ? (c.d - levels[k - 1]) / 2 : 2);
-      const rings = c.paths.filter(p => p.length > 2).map(p => p.map(([x, y]) => [y, x])); if (!rings.length) continue;
-      out.push({ min: c.d * FT, max: next * FT, lake: c.name, rings });
-    }
-  }
-  return out;
+const MI_HYDRO_FS = 'https://services3.arcgis.com/Jdnp1TjADvSDxMAX/arcgis/rest/services/DNRHydrologyOPENDATA/FeatureServer';
+const MI_CONTOURS = MI_HYDRO_FS + '/1', MI_DEEP = MI_HYDRO_FS + '/0';
+async function fetchLakeContours(area) { // -> { contours: [{depth m, lake, rings [[lat,lon]...]}], deep: [{lat, lon, depth m, lake}] }
+  const [s0, w0, n0, e0] = area.bboxLL, FT = 0.3048;
+  const page = async (base, fields) => { const out = []; let offset = 0;
+    for (let k = 0; k < 40; k++) {
+      const u = `${base}/query?where=1%3D1&geometry=${w0},${s0},${e0},${n0}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=${fields}&returnGeometry=true&outSR=4326&f=json&resultOffset=${offset}&resultRecordCount=2000`;
+      const j = await retry(async () => { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); const d = await r.json(); if (d.error) throw new Error(d.error.message || 'query error'); return d; }, 3, 'Michigan lake maps');
+      const f = j.features || []; out.push(...f); if (!j.exceededTransferLimit || !f.length) break; offset += f.length; }
+    return out; };
+  const [cf, df] = await Promise.all([page(MI_CONTOURS, 'MinDepth,Name,NewKey'), page(MI_DEEP, 'MaxDepth,LakeName,NewKey').catch(() => [])]);
+  const contours = [];
+  for (const f of cf) { const a = f.attributes || {}, d = +a.MinDepth; if (!isFinite(d) || d < 0) continue;
+    const rings = ((f.geometry && (f.geometry.paths || f.geometry.rings)) || []).filter(p => p.length > 2).map(p => p.map(([x, y]) => [y, x])); if (rings.length) contours.push({ depth: d * FT, lake: a.Name || '', key: a.NewKey || '', rings }); }
+  const deep = [];
+  for (const f of df) { const a = f.attributes || {}, g = f.geometry || {}; if (isFinite(+a.MaxDepth) && isFinite(g.y)) deep.push({ lat: g.y, lon: g.x, depth: +a.MaxDepth * FT, lake: a.LakeName || '', key: a.NewKey || '' }); }
+  return { contours, deep };
 }
 self.onmessage = async ev => {
   const { lat, lon, size, name, features, vscale, towers, beyond, waterShift, dryTwin, tour, spawn, forceBackup, format, keep } = ev.data; self.FORCE_BACKUP = !!forceBackup;
@@ -623,7 +618,7 @@ self.onmessage = async ev => {
     tasks.push(features.trees ? fetchCanopy(area).then(c => { log('Tree canopy loaded.'); P.data += 0.2; prog(); return c; }).catch(e => { log('Tree canopy unavailable; placing yard trees instead.'); return null; }) : Promise.resolve(null));
     tasks.push(features.buildings && features.heights !== false ? (log('Downloading lidar point clouds for building heights…'), fetchLidar(area, f => { P.lid = f; prog(); }).then(l => { log(`Lidar loaded (${l.survey}).`); return l; }).catch(e => { log('Lidar heights unavailable (' + e.message + '); estimating heights from building type.'); return null; })) : Promise.resolve(null));
     tasks.push(useTB ? (log('Downloading measured lake bottom near shore (Army Corps / NOAA lidar)…'), fetchTopobathy(area, f => { P.tb = f; prog(); }).then(t => { log(`Measured lake bottom loaded (${t.surveys.join(', ')}).`); return t; }).catch(e => { log('Detailed lake bottom unavailable (' + e.message + '); using the standard lake depth map.'); return null; })) : Promise.resolve(null));
-    tasks.push(features.lakeContours ? fetchLakeContours(area).then(c => { log(c.length ? `Michigan inland lake maps: ${new Set(c.map(x => x.lake)).size} lake(s).` : 'No Michigan inland lake maps in this area.'); return c; }).catch(e => { log('Michigan inland lake maps unavailable (' + e.message + ').'); return null; }) : Promise.resolve(null));
+    tasks.push(features.lakeContours ? fetchLakeContours(area).then(c => { log(c.contours.length ? `Michigan inland lake maps: ${new Set(c.contours.map(x => x.key || x.lake)).size} lake(s), ${c.deep.length} deepest-point reading(s).` : 'No Michigan inland lake maps in this area.'); return c; }).catch(e => { log('Michigan inland lake maps unavailable (' + e.message + ').'); return null; }) : Promise.resolve(null));
     const [elev, bathy, osm, fema, canopy, lidar, topobathy, lakeContours] = await Promise.all(tasks);
     P.elev = 1; P.data = 1; prog();
     log('Building the world…');
@@ -689,7 +684,7 @@ $('#searchForm').addEventListener('submit', async e => {
 $('#wname').value = state.name; $('#wname').addEventListener('input', e => { state.name = e.target.value; save(); });
 document.querySelectorAll('#sizeSeg button').forEach(b => { b.setAttribute('aria-pressed', String(+b.dataset.s === state.size)); b.addEventListener('click', () => { state.size = +b.dataset.s; document.querySelectorAll('#sizeSeg button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); drawFrame(); }); });
 for (const [id, k] of [['#fRoads', 'roads'], ['#fBuildings', 'buildings'], ['#fTrees', 'trees'], ['#fSigns', 'signs'], ['#fHeights', 'heights']]) { const el = $(id); el.checked = state.features[k] !== false; el.addEventListener('change', () => { state.features[k] = el.checked; save(); }); }
-for (const [id, k] of [['#fTopobathy', 'topobathy'], ['#fLakeContours', 'lakeContours']]) { const el = $(id); el.checked = state.features[k] === true; el.addEventListener('change', () => { state.features[k] = el.checked; save(); }); } // opt-in: off unless chosen
+for (const [id, k] of [['#fTopobathy', 'topobathy'], ['#fLakeContours', 'lakeContours']]) { const el = $(id); el.checked = k === 'lakeContours' ? state.features[k] !== false : state.features[k] === true; el.addEventListener('change', () => { state.features[k] = el.checked; save(); }); } // opt-in: off unless chosen
 $('#vscale').value = state.vscale; $('#vscale').addEventListener('change', e => { state.vscale = e.target.value; save(); });
 $('#beyond').value = state.beyond || 'random'; $('#beyond').addEventListener('change', e => { state.beyond = e.target.value; save(); });
 $('#towers').value = state.towers || 'fit'; $('#towers').addEventListener('change', e => { state.towers = e.target.value; save(); });
@@ -702,14 +697,14 @@ $('#waterShift').addEventListener('input', e => { state.waterShift = +e.target.v
 $('#fTwin').addEventListener('change', e => { state.dryTwin = e.target.checked; save(); });
 showWater();
 // ---------- More options: standard settings, a one-line summary, and reset
-const STANDARD = { vscale: '1', beyond: 'random', towers: 'fit', waterShift: 0, dryTwin: false, java: false, features: { roads: true, buildings: true, trees: true, signs: true, heights: true, topobathy: false, lakeContours: false } };
+const STANDARD = { vscale: '1', beyond: 'random', towers: 'fit', waterShift: 0, dryTwin: false, java: false, features: { roads: true, buildings: true, trees: true, signs: true, heights: true, topobathy: false, lakeContours: true } };
 const FEAT_NAMES = { roads: 'roads', buildings: 'buildings', trees: 'trees', signs: 'street signs', heights: 'measured heights' };
 $('#fJava').checked = state.java === true; $('#fJava').addEventListener('change', e => { state.java = e.target.checked; save(); });
 function moreChanges() {
   const c = [], f = state.features;
   for (const k in FEAT_NAMES) if (f[k] === false) c.push('no ' + FEAT_NAMES[k]);
   if (f.topobathy === true && !$('#tbWrap').hidden) c.push('measured shoreline bottom');
-  if (f.lakeContours === true && !$('#lcWrap').hidden) c.push('Michigan lake depths');
+  if (f.lakeContours === false && !$('#lcWrap').hidden) c.push('no Michigan lake depths');
   if (state.dryTwin === true) c.push('students can drain the water');
   const v = +state.waterShift || 0; if (v) c.push(v > 0 ? `water ${v} m higher` : `water ${-v} m lower`);
   if (String(state.vscale) !== '1') c.push(`hills ${state.vscale}× taller`);
@@ -843,7 +838,7 @@ $('#build').addEventListener('click', () => {
       download(new Blob([d.zip], { type: 'application/octet-stream' }), lastName);
     }
   };
-  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: Object.assign({}, state.features, { topobathy: state.features.topobathy === true && !$('#tbWrap').hidden, lakeContours: state.features.lakeContours === true && !$('#lcWrap').hidden }), vscale: +state.vscale, towers: state.towers || 'fit', beyond: state.beyond || 'random', waterShift: Math.max(-5, Math.min(5, +state.waterShift || 0)), dryTwin: state.dryTwin === true, tour: state.tour, spawn: state.spawn, forceBackup: /[?&]backup=1/.test(location.search), keep: /[?&]keep=1/.test(location.search), format: state.java === true ? 'java' : 'bedrock' });
+  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: Object.assign({}, state.features, { topobathy: state.features.topobathy === true && !$('#tbWrap').hidden, lakeContours: state.features.lakeContours !== false && !$('#lcWrap').hidden }), vscale: +state.vscale, towers: state.towers || 'fit', beyond: state.beyond || 'random', waterShift: Math.max(-5, Math.min(5, +state.waterShift || 0)), dryTwin: state.dryTwin === true, tour: state.tour, spawn: state.spawn, forceBackup: /[?&]backup=1/.test(location.search), keep: /[?&]keep=1/.test(location.search), format: state.java === true ? 'java' : 'bedrock' });
 });
 $('#dlWorld').addEventListener('click', () => { if (lastZip) download(new Blob([lastZip], { type: 'application/octet-stream' }), lastName); });
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }

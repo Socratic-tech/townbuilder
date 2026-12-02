@@ -72,7 +72,7 @@ There is no package.json and no bundler. Libraries come from CDNs at runtime: Le
 | `fetchCanopy` | MRLC NLCD tree canopy WMS + legend JSON | |
 | `fetchLidar` | USGS EPT index `usgs.entwine.io/boundaries/resources.geojson`, data on `s3-us-west-2.amazonaws.com/usgs-lidar-public` | Decoded with laz-perf; capped at ~7M points; affine fit from EPSG:3857 to blocks. |
 | `fetchTopobathy` (opt-in) | NOAA Digital Coast Entwine `noaa-nos-coastal-lidar-pds.s3.amazonaws.com/entwine/geoid18/<id>/` | USACE/NOAA Great Lakes topobathy; class 29/40 points; newest survey wins. The list of survey IDs is in `TOPOBATHY`. |
-| `fetchLakeContours` (opt-in, Michigan) | `services3.arcgis.com/Jdnp1TjADvSDxMAX/.../DNRHydrologyOPENDATA/FeatureServer/1` | Contour **lines** in **feet** (`MinDepth`), converted to meters. The state's `gisago.mcgi.state.mi.us` server blocks CORS, so don't use it. |
+| `fetchLakeContours` (standard in Michigan; teachers can turn it off) | `services3.arcgis.com/Jdnp1TjADvSDxMAX/.../DNRHydrologyOPENDATA/FeatureServer/1` | Layer 1: contour **lines** in **feet** (`MinDepth`). Layer 0: each lake's deepest point (`MaxDepth`, feet). Both converted to meters and returned as `{contours, deep}`. The state's `gisago.mcgi.state.mi.us` server blocks CORS, so don't use it. |
 
 ## Generator (`src/core.js`, `generateWorld`)
 
@@ -88,7 +88,8 @@ The sections run in this order. Search for the `// ---------- ` comments.
 2. **Water:**
    - detects flat, hydro-flattened components, plus OSM water hints;
    - classifies them as Great Lake / river / lake;
-   - computes depth on the 2 m grid, then merges the opt-in Michigan DNR maps and measured topobathy (feathered blend).
+   - computes depth on the 2 m grid, then merges the Michigan DNR maps and the opt-in measured topobathy (feathered blend);
+   - **DNR lakes:** the shoreline and every contour line are fixed depths, and the surface between is solved by successive over-relaxation (smooth, no terraces). Each innermost basin then becomes a smoothstep bowl down to the recorded deepest point (or half a contour step if there's none). These cells skip the later depth blur.
 3. **Vertical mapping:** the lake surface reference becomes **Y = 62** (`SEA`), with a vertical scale option. Relief over ~230 m is compressed automatically.
 4. **1 m columns:** `top` (surface Y), `wl` (water level or −999), `mat` (surface block).
 5. **Roads:**

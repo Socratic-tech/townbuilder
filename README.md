@@ -11,7 +11,7 @@ Turn any U.S. town into a Minecraft Education world built from real data, right 
 - **Helicopter for quick inspection:** `/function heli/on` flies you forward wherever you look (look down to descend, up to climb); `heli/fast`, `heli/off` (hover), `heli/up`, `heli/overview` (a high view of the whole build) and `heli/home`
 - **Starting water level:** raise or lower every lake and river up to 5 m before building, to show a flood or a drought; flooded streets and buildings stay in place underwater
 - **Opt-in: measured shoreline lake bottom** from USACE/NOAA topobathy lidar (1 m detail, about 1 km offshore; newest survey wins)
-- **Opt-in: Michigan inland lake depths** from Michigan DNR Inland Lake Contours (State of Michigan open data)
+- **Michigan inland lake depths (standard in Michigan):** Michigan DNR lake contour maps and each lake's recorded deepest point, shaped into smooth natural bowls
 - **Roads, sidewalks, bridges, docks, parking** from OpenStreetMap
 - **Buildings** from FEMA USA Structures + OpenStreetMap, with **heights and roof pitch measured from USGS 3DEP lidar point clouds** (falls back to an estimate where no survey exists)
 - **Trees** from the NLCD tree canopy layer

@@ -352,13 +352,57 @@ function generateWorld(input, opts, log) {
     } else if (k === 2) depth2[i] = Math.min(3.5, 0.5 + dist * 0.35);
     else depth2[i] = Math.min(6, 0.5 + dist * 0.25);
   }
-  // ---------- opt-in: Michigan DNR inland lake maps (depth bands, meters) for lakes and ponds
-  if (input.lakeContours && input.lakeContours.length) {
-    const lc = new Float32Array(G * G); const bands = input.lakeContours.slice().sort((a, b) => a.min - b.min);
-    for (const b of bands) { const v = b.max > b.min ? (b.min + b.max) / 2 : b.min; if (!(v > 0)) continue; for (const ring of b.rings) fillPolygon(lc, G, G, ring.map(([a, c]) => P2(a, c)), v); }
-    let n = 0;
-    for (let i = 0; i < G * G; i++) if (water2[i] === 3 && lc[i] > 0) { depth2[i] = Math.max(0.4, Math.min(lc[i], 0.4 + dShore[i] * 2 * 0.5)); n++; }
-    if (n) log(`Inland lake depths from Michigan DNR maps: ${(n * 4 / 1e4).toFixed(1)} ha`);
+  // ---------- Michigan DNR inland lake maps: contour lines + each lake's deepest point -> a smooth lake bottom.
+  // The contour lines and deepest points are fixed depths; everything between is solved as a smooth surface
+  // (Laplace / successive over-relaxation), so each basin becomes a natural bowl instead of stacked terraces.
+  let lcHas = null, lcVal = null;
+  { const LC = input.lakeContours;
+    const contours = !LC ? [] : Array.isArray(LC) ? LC.map(c => ({ depth: c.min, lake: c.lake, rings: c.rings })) : (LC.contours || []);
+    const deepPts = LC && !Array.isArray(LC) ? (LC.deep || []) : [];
+    if (contours.length) {
+      const isLake = i => water2[i] === 3;
+      lcHas = new Uint8Array(G * G); lcVal = new Float32Array(G * G); const fixed = new Uint8Array(G * G);
+      // starting guess: halfway between the contour a cell is inside and the next deeper one
+      const levels = [...new Set(contours.map(c => +c.depth.toFixed(3)))].sort((p, q) => p - q);
+      const nextOf = d => { const k = levels.findIndex(v => v > d + 1e-3); return k < 0 ? d + (levels.length > 1 ? (levels[levels.length - 1] - levels[levels.length - 2]) / 2 : 1) : levels[k]; };
+      const band = new Float32Array(G * G).fill(-1);
+      for (const c of contours.slice().sort((p, q) => p.depth - q.depth)) for (const ring of c.rings) fillPolygon(band, G, G, ring.map(([la, lo]) => P2(la, lo)), c.depth);
+      for (let i = 0; i < G * G; i++) if (band[i] >= 0 && isLake(i)) { lcHas[i] = 1; lcVal[i] = band[i] + (nextOf(band[i]) - band[i]) / 2; }
+      // fixed: the shoreline, every contour line, and the deepest points
+      for (let i = 0; i < G * G; i++) if (lcHas[i]) { const x = i % G; for (const j of [x > 0 ? i - 1 : -1, x < G - 1 ? i + 1 : -1, i - G, i + G]) if (j < 0 || j >= G * G || !isLake(j)) { fixed[i] = 1; lcVal[i] = 0.3; break; } }
+      for (const c of contours) { if (!(c.depth > 0)) continue;
+        for (const ring of c.rings) { const pts = ring.map(([la, lo]) => P2(la, lo));
+          for (let k = 0; k + 1 < pts.length; k++) { const [ax, az] = pts[k], [bx, bz] = pts[k + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) * 2));
+            for (let t = 0; t <= n; t++) { const x = Math.floor(ax + (bx - ax) * t / n), z = Math.floor(az + (bz - az) * t / n); if (x < 0 || z < 0 || x >= G || z >= G) continue; const i = z * G + x; if (lcHas[i]) { fixed[i] = 1; lcVal[i] = c.depth; } } } } }
+      let nDeep = 0; const deepIn = [];
+      for (const d of deepPts) { const [px, pz] = P2(d.lat, d.lon), x0 = Math.floor(px), z0 = Math.floor(pz); if (x0 < 0 || z0 < 0 || x0 >= G || z0 >= G || !lcHas[z0 * G + x0]) continue; nDeep++; deepIn.push({ x: px, z: pz, i: z0 * G + x0, depth: d.depth }); }
+      // solve
+      const free = []; for (let i = 0; i < G * G; i++) if (lcHas[i] && !fixed[i]) free.push(i);
+      const W = 1.85; let it = 0, maxd = 1;
+      for (; it < 600 && maxd > 0.004; it++) { maxd = 0;
+        for (const i of free) { const x = i % G, v = lcVal[i]; let sum = 0;
+          for (const j of [x > 0 ? i - 1 : -1, x < G - 1 ? i + 1 : -1, i - G, i + G]) sum += (j >= 0 && j < G * G && lcHas[j]) ? lcVal[j] : v;
+          const nv = v + W * (sum / 4 - v); const d = Math.abs(nv - v); if (d > maxd) maxd = d; lcVal[i] = nv; } }
+      // innermost basins (inside the deepest contour around them): a smooth bowl down to the recorded deepest point,
+      // or about half a contour step below the contour when the lake has no deepest-point reading there
+      { const lineMask = new Uint8Array(G * G); for (let i = 0; i < G * G; i++) if (fixed[i]) lineMask[i] = 1;
+        const dC = distanceTransform(lineMask, G, G, false), seen = new Uint8Array(G * G), stack = [], comp = [];
+        for (const i0 of free) { if (seen[i0]) continue; const b0 = band[i0]; let inner = true; comp.length = 0; stack.push(i0); seen[i0] = 1;
+          while (stack.length) { const i = stack.pop(); comp.push(i); const x = i % G;
+            for (const j of [x > 0 ? i - 1 : -1, x < G - 1 ? i + 1 : -1, i - G, i + G]) { if (j < 0 || j >= G * G || !lcHas[j]) continue;
+              if (fixed[j]) { if (lcVal[j] > b0 + 0.05) inner = false; continue; }
+              if (!seen[j] && Math.abs(band[j] - b0) < 0.01) { seen[j] = 1; stack.push(j); } } }
+          if (!inner || b0 <= 0.01) continue;
+          const inSet = new Set(comp), dp = deepIn.find(d => inSet.has(d.i));
+          let maxC = 0; for (const i of comp) if (dC[i] > maxC) maxC = dC[i]; if (maxC < 1) continue;
+          const step = nextOf(b0) - b0, target = dp ? Math.max(b0, dp.depth) : b0 + step * 0.5;
+          for (const i of comp) { const x = i % G + 0.5, z = (i / G | 0) + 0.5;
+            let t = dp ? dC[i] / (dC[i] + Math.hypot(x - dp.x, z - dp.z) + 1e-6) : dC[i] / maxC; t = Math.min(1, Math.max(0, t));
+            lcVal[i] = b0 + (target - b0) * t * t * (3 - 2 * t); } } }
+      let n = 0, deepest = 0; for (let i = 0; i < G * G; i++) if (lcHas[i]) { lcVal[i] = Math.max(0.3, lcVal[i]); depth2[i] = lcVal[i]; n++; if (lcVal[i] > deepest) deepest = lcVal[i]; }
+      if (n) log(`Inland lake depths from Michigan DNR maps: ${(n * 4 / 1e4).toFixed(1)} ha, deepest ${Math.round(deepest)} m${nDeep ? '' : ' (no deepest-point reading)'}`);
+      else lcHas = null;
+    }
   }
   // ---------- opt-in: measured lake bottom (USACE/NOAA topobathy lidar, NAVD88 m on the 2 m grid)
   let hiW = null, hiD = null;
@@ -385,6 +429,7 @@ function generateWorld(input, opts, log) {
   }
   const depthS = boxBlur(depth2, G, G, 2);
   if (hiW) { const hs = boxBlur(hiD, G, G, 1); for (let i = 0; i < G * G; i++) if (hiW[i] > 0) depthS[i] = hiW[i] * hs[i] + (1 - hiW[i]) * depthS[i]; }
+  if (lcHas) for (let i = 0; i < G * G; i++) if (lcHas[i]) depthS[i] = lcVal[i]; // already smooth: skip the blur so contours keep their true depths
   // ---------- 1 m columns: top Y, water level, material
   const top = new Int16Array(S * S), wl = new Int16Array(S * S).fill(-999), mat = new Uint16Array(S * S);
   const landDistGreat = great ? distanceTransform(water2.map(v => v === 1 ? 1 : 0), G, G, false) : null; // cells from great lake (land)
