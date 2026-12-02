@@ -370,7 +370,7 @@ async function fetchBathy(area, lake) {
 const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
 async function fetchOSM(area) {
   const [s, w, n, e] = area.bboxLL, b = `${(s - 0.002).toFixed(5)},${(w - 0.002).toFixed(5)},${(n + 0.002).toFixed(5)},${(e + 0.002).toFixed(5)}`;
-  const q = `[out:json][timeout:120];(way["highway"](${b});way["building"](${b});relation["building"](${b});way["natural"~"water|wood|scrub|beach|sand|bay"](${b});relation["natural"~"water|wood|scrub|beach|sand"](${b});way["waterway"](${b});relation["waterway"="riverbank"](${b});way["water"](${b});relation["water"](${b});way["landuse"~"forest|reservoir|basin"](${b});relation["landuse"~"forest|reservoir"](${b});way["amenity"="parking"](${b});way["man_made"~"pier|breakwater|lighthouse|boardwalk"](${b});node["man_made"="lighthouse"](${b});way["leisure"="slipway"](${b});way["building:part"](${b});relation["building:part"](${b});way["railway"~"^(rail|light_rail|subway|tram|narrow_gauge|monorail|funicular|platform)$"](${b});relation["railway"="platform"](${b});way["public_transport"="platform"](${b});way["landuse"~"^(commercial|retail|industrial|railway|construction|grass|meadow|cemetery|recreation_ground|village_green|allotments|orchard)$"](${b});relation["landuse"~"^(commercial|retail|industrial|railway|construction|grass|meadow|cemetery|recreation_ground|village_green)$"](${b});way["leisure"~"^(park|garden|pitch|playground|golf_course|nature_reserve|dog_park)$"](${b});relation["leisure"~"^(park|garden|golf_course|nature_reserve)$"](${b});way["place"="square"](${b});way["amenity"="marketplace"](${b});way["natural"="grassland"](${b}););out geom;`;
+  const q = `[out:json][timeout:120];(way["highway"](${b});way["building"](${b});relation["building"](${b});way["natural"~"water|wood|scrub|beach|sand|bay"](${b});relation["natural"~"water|wood|scrub|beach|sand"](${b});way["waterway"](${b});relation["waterway"="riverbank"](${b});way["water"](${b});relation["water"](${b});way["landuse"~"forest|reservoir|basin"](${b});relation["landuse"~"forest|reservoir"](${b});way["amenity"="parking"](${b});way["man_made"~"pier|breakwater|lighthouse|boardwalk"](${b});node["man_made"="lighthouse"](${b});way["leisure"="slipway"](${b});way["building:part"](${b});relation["building:part"](${b});way["railway"~"^(rail|light_rail|subway|tram|narrow_gauge|monorail|funicular|platform)$"](${b});relation["railway"="platform"](${b});way["public_transport"="platform"](${b});way["landuse"~"^(commercial|retail|industrial|railway|construction|grass|meadow|cemetery|recreation_ground|village_green|allotments|orchard)$"](${b});relation["landuse"~"^(commercial|retail|industrial|railway|construction|grass|meadow|cemetery|recreation_ground|village_green)$"](${b});way["leisure"~"^(park|garden|pitch|playground|golf_course|nature_reserve|dog_park|stadium|track)$"](${b});relation["leisure"="stadium"](${b});way["aeroway"~"^(runway|taxiway|taxilane|apron|helipad|terminal|hangar)$"](${b});relation["aeroway"](${b});relation["leisure"~"^(park|garden|golf_course|nature_reserve)$"](${b});way["place"="square"](${b});way["amenity"="marketplace"](${b});way["natural"="grassland"](${b}););out geom;`;
   for (const ep of OVERPASS) {
     try {
       const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 75000);
@@ -415,6 +415,44 @@ async function fetchCanopy(area) {
     if (q === undefined) { let best = 1e9; q = 0; for (const e of entries) { const d = (e.r - px[i * 4]) ** 2 + (e.g - px[i * 4 + 1]) ** 2 + (e.b - px[i * 4 + 2]) ** 2; if (d < best) { best = d; q = e.q; } } cache.set(key, q); }
     grid[i] = Math.max(0, Math.min(100, q)); }
   return { grid, w, h: w, cell };
+}
+
+// Aerial photos (USDA NAIP via USGS The National Map), resampled to a 2 m grid: used for real roof colors.
+async function fetchImagery(area, report) {
+  const S = area.size, G = S >> 1, T = 512, nT = Math.ceil(S / T), rgb = new Uint8Array(G * G * 3); let done = 0;
+  const tiles = []; for (let tz = 0; tz < nT; tz++) for (let tx = 0; tx < nT; tx++) tiles.push([tx, tz]);
+  await pool(tiles, 4, async ([tx, tz]) => {
+    const bx0 = tx * T, bz0 = tz * T, bx1 = Math.min(S, bx0 + T), bz1 = Math.min(S, bz0 + T);
+    const cs = [[bx0, bz0], [bx1, bz0], [bx0, bz1], [bx1, bz1]].map(([x, z]) => C.toLatLon(area, x, z));
+    const la0 = Math.min(...cs.map(c => c[0])), la1 = Math.max(...cs.map(c => c[0])), lo0 = Math.min(...cs.map(c => c[1])), lo1 = Math.max(...cs.map(c => c[1]));
+    const W = 560, H = 560;
+    const u = `https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage?bbox=${lo0},${la0},${lo1},${la1}&bboxSR=4326&imageSR=4326&size=${W},${H}&format=jpg&bandIds=0,1,2&f=image`;
+    const blob = await retry(async () => { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); const b = await r.blob(); if (!/image/.test(b.type)) throw new Error('not an image'); return b; }, 3, 'Aerial photo');
+    const bmp = await createImageBitmap(blob); const cv = new OffscreenCanvas(bmp.width, bmp.height), cx = cv.getContext('2d'); cx.drawImage(bmp, 0, 0); const px = cx.getImageData(0, 0, bmp.width, bmp.height).data, bw = bmp.width, bh = bmp.height;
+    for (let z = bz0 >> 1; z < (bz1 + 1) >> 1 && z < G; z++) for (let x = bx0 >> 1; x < (bx1 + 1) >> 1 && x < G; x++) {
+      const [la, lo] = C.toLatLon(area, x * 2 + 1, z * 2 + 1); const ix = Math.floor((lo - lo0) / (lo1 - lo0) * bw), iy = Math.floor((la1 - la) / (la1 - la0) * bh);
+      if (ix < 0 || iy < 0 || ix >= bw || iy >= bh) continue; const k = (iy * bw + ix) * 4, j = (z * G + x) * 3; rgb[j] = px[k]; rgb[j + 1] = px[k + 1]; rgb[j + 2] = px[k + 2]; }
+    report(++done / tiles.length);
+  });
+  return { G, rgb };
+}
+// Wikidata facts for mapped landmarks (OSM wikidata=*): official height and floor count when the map lacks them.
+async function fetchWikidata(osm) {
+  const ids = [...new Set(osm.filter(e => e.tags && e.tags.wikidata && (e.tags.building || e.tags['building:part'] || e.tags.man_made || e.tags.leisure === 'stadium' || e.tags.tourism || e.tags.historic)).map(e => e.tags.wikidata.split(';')[0].trim()).filter(id => /^Q\d+$/.test(id)))].slice(0, 200);
+  const out = {};
+  for (let k = 0; k < ids.length; k += 50) {
+    const u = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${ids.slice(k, k + 50).join('|')}&props=claims|labels&languages=en&format=json&origin=*`;
+    const j = await retry(async () => (await fetch(u)).json(), 2, 'Wikidata');
+    for (const [id, ent] of Object.entries(j.entities || {})) {
+      const cl = ent.claims || {}, val = p => ((cl[p] || [])[0] || {}).mainsnak?.datavalue?.value;
+      const h = val('P2048'), fl = val('P1101'), f = {};
+      if (h && h.amount) { const a = parseFloat(h.amount), unit = String(h.unit || ''); f.height = /Q3710$/.test(unit) ? a * 0.3048 : a; }
+      if (fl && fl.amount) f.floors = parseInt(fl.amount);
+      f.label = ent.labels?.en?.value || '';
+      out[id] = f;
+    }
+  }
+  return out;
 }
 
 // Building heights: USGS 3DEP lidar point clouds (Entwine/EPT on AWS), decoded with laz-perf.
@@ -619,12 +657,14 @@ self.onmessage = async ev => {
     tasks.push(features.buildings && features.heights !== false ? (log('Downloading lidar point clouds for building heights…'), fetchLidar(area, f => { P.lid = f; prog(); }).then(l => { log(`Lidar loaded (${l.survey}).`); return l; }).catch(e => { log('Lidar heights unavailable (' + e.message + '); estimating heights from building type.'); return null; })) : Promise.resolve(null));
     tasks.push(useTB ? (log('Downloading measured lake bottom near shore (Army Corps / NOAA lidar)…'), fetchTopobathy(area, f => { P.tb = f; prog(); }).then(t => { log(`Measured lake bottom loaded (${t.surveys.join(', ')}).`); return t; }).catch(e => { log('Detailed lake bottom unavailable (' + e.message + '); using the standard lake depth map.'); return null; })) : Promise.resolve(null));
     tasks.push(features.lakeContours ? fetchLakeContours(area).then(c => { log(c.contours.length ? `Michigan inland lake maps: ${new Set(c.contours.map(x => x.key || x.lake)).size} lake(s), ${c.deep.length} deepest-point reading(s).` : 'No Michigan inland lake maps in this area.'); return c; }).catch(e => { log('Michigan inland lake maps unavailable (' + e.message + ').'); return null; }) : Promise.resolve(null));
-    const [elev, bathy, osm, fema, canopy, lidar, topobathy, lakeContours] = await Promise.all(tasks);
+    tasks.push(features.buildings ? (log('Downloading aerial photos for roof colors…'), fetchImagery(area, f => { P.img = f; prog(); }).then(im => { log('Aerial photos loaded.'); return im; }).catch(e => { log('Aerial photos unavailable (' + e.message + '); roofs use default colors.'); return null; })) : Promise.resolve(null));
+    const [elev, bathy, osm, fema, canopy, lidar, topobathy, lakeContours, imagery] = await Promise.all(tasks);
+    const wiki = osm && osm.length ? await fetchWikidata(osm).then(w => { const n = Object.values(w).filter(v => v.height || v.floors).length; if (n) log(`Landmark facts from Wikidata: ${n} building(s).`); return w; }).catch(() => null) : null;
     P.elev = 1; P.data = 1; prog();
     log('Building the world…');
     P.lid = 1; P.tb = 1; prog();
-    if (keep) post('inputs', { inputs: { area, elev: Float32Array.from(elev), bathy, osm, fema, canopy, tour, lidar, spawn, topobathy, lakeContours } }); // test switch (?keep=1): hand the downloads to the page
-    const res = C.generateWorld({ area, elev, bathy, osm, fema, canopy, tour, lidar, spawn, topobathy, lakeContours }, { name, features, vscale, towers, beyond, waterShift, dryTwin, format: format === 'java' ? 'java' : 'bedrock', seed: Math.floor(lat * 1e4) ^ Math.floor(lon * 1e4), zlib: b => fflate.zlibSync(b, { level: 5 }), gzip: b => fflate.gzipSync(b), deflateRaw: b => fflate.deflateSync(b, { level: 6 }), progress: f => { P.gen = f; prog(); } }, log);
+    if (keep) post('inputs', { inputs: { area, elev: Float32Array.from(elev), bathy, osm, fema, canopy, tour, lidar, spawn, topobathy, lakeContours, imagery, wiki } }); // test switch (?keep=1): hand the downloads to the page
+    const res = C.generateWorld({ area, elev, bathy, osm, fema, canopy, tour, lidar, spawn, topobathy, lakeContours, imagery, wiki }, { name, features, vscale, towers, beyond, waterShift, dryTwin, format: format === 'java' ? 'java' : 'bedrock', seed: Math.floor(lat * 1e4) ^ Math.floor(lon * 1e4), zlib: b => fflate.zlibSync(b, { level: 5 }), gzip: b => fflate.gzipSync(b), deflateRaw: b => fflate.deflateSync(b, { level: 6 }), progress: f => { P.gen = f; prog(); } }, log);
     log('Packing the download…');
     const folder = name.replace(/[^\w\- ]+/g, '').trim() || 'My Town'; const z = {};
     if (format === 'java') { for (const [p, d] of Object.entries(res.files)) z[folder + '/' + p] = [d, { level: /\.mca$/.test(p) ? 0 : 6 }]; }

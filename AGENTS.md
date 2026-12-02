@@ -71,6 +71,8 @@ There is no package.json and no bundler. Libraries come from CDNs at runtime: Le
 | `fetchFEMA` | FEMA `USA_Structures_View` FeatureServer | US building footprints with occupancy class. |
 | `fetchCanopy` | MRLC NLCD tree canopy WMS + legend JSON | |
 | `fetchLidar` | USGS EPT index `usgs.entwine.io/boundaries/resources.geojson`, data on `s3-us-west-2.amazonaws.com/usgs-lidar-public` | Decoded with laz-perf; capped at ~7M points; affine fit from EPSG:3857 to blocks. |
+| `fetchImagery` | USGS The National Map `USGSNAIPPlus` ImageServer `exportImage` (jpg, 4326) | 512 m tiles at ~1 m/px, resampled to a 2 m RGB grid `{G, rgb}`. Used for roof colors. |
+| `fetchWikidata` | `wikidata.org/w/api.php?action=wbgetentities` (`origin=*`) | Runs after OSM: buildings/landmarks with `wikidata=*` → `{Q…: {height m (P2048, feet converted), floors (P1101), label}}`. Fills height/levels only when OSM lacks them. |
 | `fetchTopobathy` (opt-in) | NOAA Digital Coast Entwine `noaa-nos-coastal-lidar-pds.s3.amazonaws.com/entwine/geoid18/<id>/` | USACE/NOAA Great Lakes topobathy; class 29/40 points; newest survey wins. The list of survey IDs is in `TOPOBATHY`. |
 | `fetchLakeContours` (standard in Michigan; teachers can turn it off) | `services3.arcgis.com/Jdnp1TjADvSDxMAX/.../DNRHydrologyOPENDATA/FeatureServer/1` | Layer 1: contour **lines** in **feet** (`MinDepth`). Layer 0: each lake's deepest point (`MaxDepth`, feet). Both converted to meters and returned as `{contours, deep}`. The state's `gisago.mcgi.state.mi.us` server blocks CORS, so don't use it. |
 
@@ -108,20 +110,22 @@ The sections run in this order. Search for the `// ---------- ` comments.
    - Ways with a negative `level` (underground pedway stairs) are skipped.
 9. **Buildings (two passes, `planOne` then render):**
    - **Matching:** FEMA footprints first; OSM tags attach when sizes are similar. An OSM building that is much bigger than the FEMA pieces inside it replaces them when it's **tall** (height > 30 m or ≥ 8 levels) **or** the pieces cover under 60% of it.
-   - **Looks:** `building:colour`, `roof:colour` and `building:material` pick the nearest block (`lookOf`, `WALL_RGB`, `ROOF_RGB`).
+   - **Looks:** `building:colour`, `roof:colour` and `building:material` pick the nearest block (`lookOf`, `WALL_RGB`, `ROOF_RGB`). Without `roof:colour`, `roofFromPhoto` takes the median aerial-photo color of the roof (edges and tree-green pixels dropped) and matches it against `ROOF_PHOTO` (reference colors as roofs look in photos).
+   - **Stadiums:** `building`/`leisure` = stadium or grandstand, or any footprint over 10,000 m² whose lidar shows >30% low cells ringed by stands → `renderStands`: solid terraces from per-cell lidar heights (local ground based), seating faces in smooth stone, brick/concrete outer wall with window bands, open cells = seating surface, field left open. Lidar is used even when sparse (earthen bowls are classified as ground; unseen cells stay open). Domes (lidar sees a roof over the middle) use the normal path. No lidar: a heuristic ring of stands unless the terrain is already a bowl.
    - **Heights, ordinary buildings:** eave/ridge from the lidar 15th/90th percentile, a datum offset from ground points, then `renderSimple`.
    - **Tall or stepped buildings:** `columnHeights` gives per-column heights from OSM `building:part` (height/min_height) or a lidar 2 m grid (75th percentile, then a median filter, then rounding to 4 m floors and a mode filter). `renderTower` draws:
      - a storefront ground floor and a band above it, in a contrasting stone (`baseMat`);
      - one of three window styles (`curtain`, `punched`, `ribbon`) with a varied bay width (`pitch`);
      - a floor every 4 blocks, setbacks and parapets.
    - **Sky limit:** the top usable Y is 317. `towers:'fit'` compresses only the heights above 100 m so the tallest fits (keeping their order); `'cap'` cuts off at the limit.
-10. **Paving:** plazas and squares are always paved. Commercial/industrial land and leftover bare ground are paved where building density is high (bilinear on an 8 m grid); parks and other green land stay grass.
-11. **Lighthouses, trees** (templates; canopy-driven), **street signs** (on an oak fence post, with the name on **both** sides; may stand on sidewalks), **tour NPC** positions.
-12. **Water:**
+10. **Sports fields and airports** (after paving): `leisure=pitch/track` polygons are fitted with a principal axis; football yard lines every 4.572 m inside the goal lines, soccer halfway/center circle/penalty boxes, hard courts and tracks get their own surfaces. `aeroway` aprons (concrete), taxiways/taxilanes (yellow centerline), runways (width by tag or length; edge lines, threshold stripes, a 3×5 block-font designator from `ref` read along the approach, centerline dashes). All set `roadMask=2`.
+11. **Paving:** plazas and squares are always paved. Commercial/industrial land and leftover bare ground are paved where building density is high (bilinear on an 8 m grid); parks and other green land stay grass.
+12. **Lighthouses, trees** (templates; canopy-driven), **street signs** (on an oak fence post, with the name on **both** sides; may stand on sidewalks), **tour NPC** positions.
+13. **Water:**
     - **Starting level** (`opts.waterShift`, ±5 m in the UI, times the vertical scale; `opts.drain` still exists in core but has no UI). Applied **after** all features and before spawn: raising floods outward from every water body (bucket fill, highest level wins); lowering drops every level and dries cells whose bottom is above it. `meta.water` records it.
     - **In-game drain switch** (`opts.dryTwin`, **off** by default; opt-in under More options): the writers emit a second copy of every chunk at `TWIN_OFFC = max(NC + 4, 3125)` chunks east (`TWIN_OFF` = 50,000 blocks, out of wandering range) with no lake or river water (`chunkSections(cx, cz, dry)`; sign block entities shifted). The behavior pack gets `water/toggle` (tag by position, slow falling, `tp ~±OFF`), `water/toggle_all`, `water/drain`, `water/fill`, and a "Water switch" NPC at spawn + 2 in both copies (`schedule on_area_loaded`). The pack is written when there's a tour **or** a twin. Java gets the twin chunks but no pack.
-13. **Spawn:** the teacher's pick (flag on the map), then next to tour stop 1, then the center; always on open dry ground. `spawnradius` is set to 0.
-14. **Writers:**
+14. **Spawn:** the teacher's pick (flag on the map), then next to tour stop 1, then the center; always on open dry ground. `spawnradius` is set to 0.
+15. **Writers:**
    - **Bedrock:** LevelDB written directly (no Chunker needed); see the format notes below.
    - **Java:** Anvil region files (an "Advanced" option on the page).
 

@@ -5,6 +5,8 @@ Turn any U.S. town into a Minecraft Education world built from real data, right 
 - **Terrain** from USGS 3DEP 1 m lidar (1 block = 1 meter)
 - **Rivers, lakes and Great Lakes depths** (NOAA bathymetry for Lakes Superior, Michigan, Huron, St. Clair, Erie, Ontario)
 - **Cities:** skyscrapers at their measured heights (lidar, or OpenStreetMap 3D building parts), with setbacks, storefront ground floors and varied window styles; OpenStreetMap building colors and materials are used where mapped. Towers taller than Minecraft's sky limit are either shortened to fit (only heights above 100 m are compressed, so their order is kept) or cut off, the teacher's choice
+- **Landmarks built properly:** open-air stadiums get their stands from lidar with the field open to the sky (domes keep their roof); sports fields get painted lines (football yard lines, soccer markings, hard courts, running tracks); airports get runways with edge lines, threshold stripes, centerline dashes and runway numbers, plus taxiways and aprons; mapped landmarks get their official height and floors from Wikidata when OpenStreetMap lacks them
+- **Real roof colors** sampled from USDA aerial photos (NAIP), unless OpenStreetMap records the roof color
 - **City streets:** crosswalks at intersections, two-sided street signs on posts, paved plazas and downtown lots, lane counts and dashed lane lines, overpasses and viaducts that clear the roads and rails beneath them, railways and elevated lines (like Chicago's L) as open steel structures with real rails, station platforms and stairs, tunnels and lower levels left out
 - **Drain the water in the game (optional, under More options):** a drained copy of the town is written 50,000 blocks away, where students won't wander into it. A Water switch guide at the start point (or `/function water/toggle`, or `/function water/toggle_all` for the whole class) moves students to the same spot in the other copy, so every lake and river empties to show the shape of the land, then comes back. Slow falling keeps anyone over water safe
 - **Past the edge:** ordinary random Minecraft land continues beyond the built area (or flat land, if the teacher prefers)
@@ -36,7 +38,7 @@ Everything runs in the browser; nothing is uploaded anywhere.
 ## Development
 `index.html` is generated: edit `src/core.js` (world generator) and `src/index.src.html` (page), then run `python3 build.py`.
 
-Data: USGS 3DEP (elevation and lidar point clouds via the Entwine/AWS public dataset, decoded with laz-perf), AWS Terrain Tiles (backup elevation), NOAA NCEI Great Lakes Bathymetry, USACE NCMP / NOAA topobathy lidar (NOAA Digital Coast, Entwine on AWS), Michigan DNR Inland Lake Contours, © OpenStreetMap contributors (ODbL), FEMA/ORNL USA Structures, MRLC NLCD Tree Canopy.
+Data: USGS 3DEP (elevation and lidar point clouds via the Entwine/AWS public dataset, decoded with laz-perf), AWS Terrain Tiles (backup elevation), NOAA NCEI Great Lakes Bathymetry, USDA NAIP aerial photos (USGS The National Map), Wikidata, USACE NCMP / NOAA topobathy lidar (NOAA Digital Coast, Entwine on AWS), Michigan DNR Inland Lake Contours, © OpenStreetMap contributors (ODbL), FEMA/ORNL USA Structures, MRLC NLCD Tree Canopy.
 
 
 For coding agents and contributors, see `AGENTS.md`: architecture, data sources, the Bedrock format notes, and how to test. `node tools/smoke.js` runs an offline smoke test, and `python3 tools/bedrock/check_world.py <world>` checks a Bedrock world's database.
