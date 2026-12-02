@@ -1517,7 +1517,7 @@ function generateWorld(input, opts, log) {
     files['db/CURRENT'] = new TextEncoder().encode('MANIFEST-000002\n');
     files['level.dat'] = patchBedrockLevel(b64bytes(LEVEL_TEMPLATE), meta);
     files['levelname.txt'] = new TextEncoder().encode(name);
-    if (tour.length || TWIN) for (const [p, t] of Object.entries(makeTourPack(meta, 7))) files[p] = new TextEncoder().encode(t);
+    for (const [p, t] of Object.entries(makeTourPack(meta, 7))) files[p] = new TextEncoder().encode(t); // always: helicopter commands, plus the tour and water switch when used
     if (opts.progress) opts.progress(1);
   }
   // ---------- Java (Anvil region files) for people who want Java Edition
@@ -1812,7 +1812,7 @@ function makeTourPack(meta, seed) {
   // returns {files:{path:string}, packId}
   const r = rng(seed || 99); const hid = uuid4(r), mid = uuid4(r); const files = {};
   const tour = meta.tour || []; const P = 'behavior_packs/town_tour/';
-  files[P + 'manifest.json'] = JSON.stringify({ format_version: 2, header: { name: meta.name + ' Tour', description: 'Guided tour and water switch made with Town Builder', uuid: hid, version: [1, 0, 0], min_engine_version: [1, 20, 0] }, modules: [{ type: 'data', uuid: mid, version: [1, 0, 0] }] }, null, 2);
+  files[P + 'manifest.json'] = JSON.stringify({ format_version: 2, header: { name: meta.name + ' Tools', description: 'Helicopter, guided tour and water switch made with Town Builder', uuid: hid, version: [1, 0, 0], min_engine_version: [1, 20, 0] }, modules: [{ type: 'data', uuid: mid, version: [1, 0, 0] }] }, null, 2);
   const clean = s => String(s || '').replace(/[\u0000-\u001f]/g, m => m === '\n' ? '\n' : ' ');
   const nm = s => `Stop ${s.n}: ${clean(s.title).slice(0, 28) || 'Tour stop'}`.replace(/"/g, "'");
   const tp = (s, who) => `tp ${who} ${s.x + 2} ${s.y} ${s.z} facing ${s.x} ${s.y + 1} ${s.z}`;
@@ -1822,10 +1822,22 @@ function makeTourPack(meta, seed) {
       buttons: tour.length > 1 ? [{ name: i < tour.length - 1 ? `Go to Stop ${nx.n}` : 'Back to Stop 1', commands: ['/' + tp(nx, '@initiator')] }] : [] }; });
   files[P + 'dialogue/town_tour.json'] = JSON.stringify({ format_version: '1.17', 'minecraft:npc_dialogue': { scenes } }, null, 2);
   const F = P + 'functions/';
-  files[F + 'tick.json'] = JSON.stringify({ values: ['tour/tick'] });
+  files[F + 'tick.json'] = JSON.stringify({ values: ['tour/tick', 'heli/tick'] });
   const setup = ['scoreboard players set #init towntour 1', 'gamerule showcoordinates true', 'gamerule domobspawning false', 'gamerule dodaylightcycle false', 'time set noon', 'gamerule doweathercycle false', 'weather clear'];
   for (const s of tour) setup.push(`schedule on_area_loaded add ${s.x - 1} ${s.y - 1} ${s.z - 1} ${s.x + 1} ${s.y + 1} ${s.z + 1} tour/npc${s.n}`);
   if (tour.length) setup.push(`tellraw @a {"rawtext":[{"text":"§6${meta.name} tour ready!§r Find the guide at Stop 1 or type §b/function tour/start§r."}]}`);
+  // helicopter: every tick, anyone tagged moves forward along where they're looking (look down to descend, up to climb)
+  { const half = Math.round((meta.size || 1024) / 2), gy = meta.seaY || 62, top = Math.min(300, gy + Math.round(half * 0.55) + 60);
+    files[F + 'heli/tick.mcfunction'] = 'execute as @a[tag=heli] at @s run tp @s ^ ^ ^1.5\nexecute as @a[tag=heli_fast] at @s run tp @s ^ ^ ^4\n';
+    files[F + 'heli/on.mcfunction'] = ['tag @s remove heli_fast', 'tag @s add heli', 'effect @s resistance 99999 4 true',
+      'tellraw @s {"rawtext":[{"text":"§eHelicopter on.§r You fly where you look: look down to descend, up to climb. §b/function heli/fast§r for speed, §b/function heli/off§r to hover, §b/function heli/overview§r for the whole map."}]}'].join('\n') + '\n';
+    files[F + 'heli/fast.mcfunction'] = 'tag @s remove heli\ntag @s add heli_fast\neffect @s resistance 99999 4 true\ntellraw @s {"rawtext":[{"text":"§eHelicopter: fast.§r /function heli/on for normal speed, /function heli/off to hover."}]}\n';
+    files[F + 'heli/off.mcfunction'] = 'tag @s remove heli\ntag @s remove heli_fast\neffect @s slow_falling 10 0 true\ntellraw @s {"rawtext":[{"text":"§eHelicopter off.§r Hovering (slow falling for a few seconds)."}]}\n';
+    files[F + 'heli/up.mcfunction'] = 'tp @s ~ ~40 ~\neffect @s slow_falling 10 0 true\n';
+    files[F + 'heli/down.mcfunction'] = 'tp @s ~ ~-20 ~\n';
+    files[F + 'heli/overview.mcfunction'] = `tag @s remove heli\ntag @s remove heli_fast\neffect @s slow_falling 30 0 true\ntp @s ${half} ${top} ${half + Math.min(260, Math.round(half * 0.9))} facing ${half} ${gy} ${half}\n`;
+    files[F + 'heli/home.mcfunction'] = `tp @s ${(meta.spawn || [half])[0]} ${(meta.spawn || [0, gy + 2])[1]} ${(meta.spawn || [0, 0, half])[2]}\n`;
+  }
   files[F + 'tour/tick.mcfunction'] = 'scoreboard objectives add towntour dummy\nexecute unless score #init towntour matches 1 run function tour/setup\n';
   files[F + 'tour/setup.mcfunction'] = setup.join('\n') + '\n';
   for (const s of tour) {
@@ -1834,7 +1846,7 @@ function makeTourPack(meta, seed) {
   }
   if (tour.length) files[F + 'tour/start.mcfunction'] = tp(tour[0], '@a') + `\ntellraw @a {"rawtext":[{"text":"§6Welcome to the ${meta.name} tour!§r Talk to each guide, then press the button to go to the next stop."}]}\n`;
   files[F + 'tour/reset.mcfunction'] = 'kill @e[type=npc,tag=towntour]\nscoreboard players reset #init towntour\n';
-  files[F + 'tour/help.mcfunction'] = `tellraw @s {"rawtext":[{"text":"§6${meta.name}:§r ${tour.length ? `/function tour/start · /function tour/stop1…stop${tour.length} · /function tour/reset (respawn guides)` : ''}${meta.twin ? ' · /function water/toggle (drain or refill the lakes and rivers) · /function water/toggle_all (everyone)' : ''}"}]}\n`;
+  files[F + 'tour/help.mcfunction'] = `tellraw @s {"rawtext":[{"text":"§6${meta.name}:§r /function heli/on · heli/fast · heli/off · heli/up · heli/overview · heli/home (fly around quickly) ${tour.length ? `/function tour/start · /function tour/stop1…stop${tour.length} · /function tour/reset (respawn guides)` : ''}${meta.twin ? ' · /function water/toggle (drain or refill the lakes and rivers) · /function water/toggle_all (everyone)' : ''}"}]}\n`;
   if (meta.twin) { // the drained twin sits OFF blocks east: switching = same spot in the other copy, with slow falling in case you were over water
     const S = meta.size, OFF = meta.twin.off, inDry = `x=${OFF},y=-64,z=0,dx=${S - 1},dy=383,dz=${S - 1}`;
     files[F + 'water/toggle.mcfunction'] = ['tag @s remove tb_dry', `tag @s[${inDry}] add tb_dry`, 'effect @s slow_falling 8 0 true',

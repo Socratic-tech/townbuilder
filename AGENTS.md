@@ -150,7 +150,7 @@ Block states are written in **Java naming** (`st(name, props)`); `bedrockOf()` m
 **Other files:**
 - Every chunk also gets `0x36` FinalizedState = 2 (done), so the game never decorates or regenerates our chunks. This matters because `level.dat` now uses `Generator` 1 (normal random land past the edge, seeded from the location; `opts.beyond: 'flat'` gives `Generator` 2).
 - `level.dat` is built from an embedded template, patched by `patchBedrockLevel` (spawn, name, `spawnradius` 0).
-- The tour behavior pack (`makeTourPack`) has NPC dialogue, `tick.json` setup and `tour/*` functions.
+- The behavior pack (`makeTourPack`) is written into **every** Bedrock world. It has the helicopter (`heli/on|fast|off|up|down|overview|home`; `heli/tick` teleports tagged players forward along their view each tick), plus NPC dialogue, `tick.json` setup and `tour/*` functions when there's a tour, and `water/*` when there's a drained copy.
 
 **Verification history:** a South Haven world matched Chunker's own output block for block (148,622 subchunks). Chunker reads generated worlds back with no warnings. The owner has opened Chicago worlds in Minecraft Education and the towers render correctly.
 
