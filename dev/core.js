@@ -1047,7 +1047,8 @@ function generateWorld(input, opts, log) {
       const { cells, m, w, h, x0, z0, stands, wall } = pl;
       const Hb = k => { const v = stands[k]; return v >= 3.5 ? Math.round(v) : 0; };
       for (const k of cells) {
-        const H = Hb(k); if (!H) continue; const lx = k % w, lz = (k / w) | 0, X = lx + x0, Z = lz + z0, gi = Z * S + X; if (wl[gi] !== -999) continue;
+        const lx = k % w, lz = (k / w) | 0, X = lx + x0, Z = lz + z0, gi = Z * S + X; if (wl[gi] !== -999) continue;
+        const H = Hb(k); if (!H) { if (!roadMask[gi]) mat[gi] = B.smooth_stone; continue; } // open bowl: seating surface (the field is painted green later)
         bldMask[gi] = 1; const g = top[gi];
         const nb = [[lx - 1, lz], [lx + 1, lz], [lx, lz - 1], [lx, lz + 1]].map(([a, b]) => a < 0 || b < 0 || a >= w || b >= h || !m[b * w + a] ? -1 : Hb(b * w + a));
         const outer = nb.some(v => v === -1);
