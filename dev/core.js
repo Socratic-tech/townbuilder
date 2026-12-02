@@ -1014,9 +1014,10 @@ function generateWorld(input, opts, log) {
           if (lx >= 0 && lz >= 0 && lx < w && lz < h && m[lz * w + lx]) { nIn++; n6 += six; }
           const j2 = (lz + MG) * W2 + lx + MG; (all2[j2] || (all2[j2] = [])).push(px, pz, lid.h[i] + top[Z * S + X] - tRef, six); } }
       const only6 = n6 >= 30 && n6 >= nIn * 0.3, bk2 = only6 ? all2.map(q => { if (!q) return q; const r = []; for (let t = 0; t < q.length; t += 4) if (q[t + 3]) r.push(q[t], q[t + 1], q[t + 2], 1); return r.length ? r : undefined; }) : all2;
-      // lay the outline on the roof: the shift (up to 2 blocks) covering most of it, the smallest of those
+      // lay the outline on the roof: the shift (up to 2 blocks) covering most of its building-class points, the smallest of those
       let best = [-1, 99, 0, 0], area = 0; for (let k = 0; k < w * h; k++) if (m[k]) area++;
-      for (let sz = -MG; sz <= MG; sz++) for (let sx = -MG; sx <= MG; sx++) { let cov = 0; for (let lz = 0; lz < h; lz++) for (let lx = 0; lx < w; lx++) if (m[lz * w + lx] && bk2[(lz + sz + MG) * W2 + lx + sx + MG]) cov++;
+      const SH = only6 ? MG : 0; // without building classes, trees beside the house would pull the outline off it
+      for (let sz = -SH; sz <= SH; sz++) for (let sx = -SH; sx <= SH; sx++) { let cov = 0; for (let lz = 0; lz < h; lz++) for (let lx = 0; lx < w; lx++) if (m[lz * w + lx] && bk2[(lz + sz + MG) * W2 + lx + sx + MG]) cov++;
         const mv = Math.abs(sx) + Math.abs(sz); if (cov > best[0] || cov === best[0] && mv < best[1]) best = [cov, mv, sx, sz]; }
       if (best[0] < 0.4 * area) return null;
       const [, , SX, SZ] = best, bk = new Array(w * h), g = new Float32Array(w * h).fill(NaN);
