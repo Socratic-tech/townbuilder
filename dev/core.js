@@ -1026,7 +1026,7 @@ function generateWorld(input, opts, log) {
           const in2 = new Uint8Array(w2 * h2); for (const k of cells) in2[((k / w | 0) >> 1) * w2 + ((k % w) >> 1)] = 1;
           let g = new Float32Array(w2 * h2).fill(NaN);
           for (let j = 0; j < w2 * h2; j++) if (bk[j] && bk[j].length >= 2) { const a = bk[j].sort((p, q) => p - q); g[j] = a[Math.floor(a.length * 0.75)]; }
-          for (let pass = 0; pass < 12; pass++) { let ch = 0; const nx = Float32Array.from(g); for (let j = 0; j < w2 * h2; j++) { if (!in2[j] || g[j] === g[j]) continue; const x = j % w2; let sm = 0, c = 0; for (const t of [x > 0 ? j - 1 : -1, x < w2 - 1 ? j + 1 : -1, j - w2, j + w2]) if (t >= 0 && t < w2 * h2 && g[t] === g[t]) { sm += g[t]; c++; } if (c) { nx[j] = sm / c; ch++; } } g = nx; if (!ch) break; }
+          for (let pass = 0; pass < (raw ? 2 : 12); pass++) { let ch = 0; const nx = Float32Array.from(g); for (let j = 0; j < w2 * h2; j++) { if (!in2[j] || g[j] === g[j]) continue; const x = j % w2; let sm = 0, c = 0; for (const t of [x > 0 ? j - 1 : -1, x < w2 - 1 ? j + 1 : -1, j - w2, j + w2]) if (t >= 0 && t < w2 * h2 && g[t] === g[t]) { sm += g[t]; c++; } if (c) { nx[j] = sm / c; ch++; } } g = nx; if (!ch) break; }
           const med = Float32Array.from(g); // 3x3 median inside the footprint
           for (let j = 0; j < w2 * h2; j++) { if (!in2[j]) continue; const x = j % w2, z = (j / w2) | 0, a = []; for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, zz = z + dz; if (xx >= 0 && zz >= 0 && xx < w2 && zz < h2 && in2[zz * w2 + xx] && g[zz * w2 + xx] === g[zz * w2 + xx]) a.push(g[zz * w2 + xx]); } if (a.length) { a.sort((p, q) => p - q); med[j] = a[a.length >> 1]; } }
           hc = new Float32Array(w * h); for (const k of cells) { const v = med[((k / w | 0) >> 1) * w2 + ((k % w) >> 1)]; hc[k] = v === v ? Math.max(0, v) : raw ? 0 : own; } // raw (stadiums): unseen = open ground
@@ -1047,20 +1047,40 @@ function generateWorld(input, opts, log) {
       let hmax = 0; for (const k of cells) if (out[k] > hmax) hmax = out[k];
       return { hcol: out, hmax, lidar: src === 'lidar' };
     }
-    function renderStands(pl) { // terraced stands following the lidar, solid, open to the sky; low cells (field, concourse) stay terrain
+    function renderStands(pl) { // stands from the lidar: seating terraces follow the measured surface; only what rises well above the rim (press box, suites, scoreboards) becomes a building
       const { cells, m, w, h, x0, z0, stands, wall } = pl;
       const Hb = k => { const v = stands[k]; return v >= 3.5 ? Math.round(v) : 0; };
+      const inside = (a, b) => a >= 0 && b >= 0 && a < w && b < h && m[b * w + a];
+      const gOf = k => top[((k / w | 0) + z0) * S + (k % w) + x0], absT = k => gOf(k) + Hb(k);
+      // rim height: the median of the outermost ring (dug-in bowls: about street level; raised stands: the top row)
+      const ring = []; for (const k of cells) { const lx = k % w, lz = (k / w) | 0; if (!inside(lx - 1, lz) || !inside(lx + 1, lz) || !inside(lx, lz - 1) || !inside(lx, lz + 1)) ring.push(absT(k)); }
+      ring.sort((p, q) => p - q); const rimY = ring.length ? ring[ring.length >> 1] : 0;
+      const struct = new Uint8Array(w * h); for (const k of cells) if (Hb(k) && absT(k) > rimY + 5) struct[k] = 1;
+      for (let pass = 0; pass < 2; pass++) for (const k of cells) if (struct[k]) { const lx = k % w, lz = (k / w) | 0; let n = 0; for (const [a, b] of [[lx - 1, lz], [lx + 1, lz], [lx, lz - 1], [lx, lz + 1]]) if (inside(a, b) && struct[b * w + a]) n++; if (n < 2) struct[k] = 0; } // drop lidar specks
       for (const k of cells) {
         const lx = k % w, lz = (k / w) | 0, X = lx + x0, Z = lz + z0, gi = Z * S + X; if (wl[gi] !== -999) continue;
-        const H = Hb(k); if (!H) { if (!roadMask[gi]) mat[gi] = B.smooth_stone; continue; } // open bowl: seating surface (the field is painted green later)
-        bldMask[gi] = 1; const g = top[gi];
-        const nb = [[lx - 1, lz], [lx + 1, lz], [lx, lz - 1], [lx, lz + 1]].map(([a, b]) => a < 0 || b < 0 || a >= w || b >= h || !m[b * w + a] ? -1 : Hb(b * w + a));
-        const outer = nb.some(v => v === -1);
-        for (let y = 1; y <= H; y++) {
-          const exposed = nb.some(v => v !== -1 && v < y) && !outer; // facing into the bowl: seating
-          ops.add(X, g + y, Z, outer ? (y % 4 === 2 && y < H - 1 ? B.glass : wall) : y === H ? (exposed ? B.smooth_stone : B.light_gray_concrete) : exposed ? B.smooth_stone : B.light_gray_concrete, 0);
+        const H = Hb(k), g = top[gi];
+        if (!H) { if (!roadMask[gi]) mat[gi] = B.smooth_stone; continue; } // seats laid on the ground of the bowl (the field is painted green later)
+        bldMask[gi] = 1;
+        const nbK = [[lx - 1, lz], [lx + 1, lz], [lx, lz - 1], [lx, lz + 1]].map(([a, b]) => inside(a, b) ? b * w + a : -1);
+        const outer = nbK.some(j => j < 0), T = g + H;
+        const nbTop = nbK.map(j => j < 0 ? -999 : absT(j));
+        if (struct[k]) { // press box / suites / scoreboard: glass bands, solid below the rim
+          for (let y = g + 1; y <= T; y++) {
+            const face = nbK.some((j, q) => j < 0 || !struct[j] || nbTop[q] < y);
+            ops.add(X, y, Z, y === T ? B.gray_concrete : face ? (y > rimY + 1 && (y - rimY) % 4 !== 0 ? B.glass : wall) : B.light_gray_concrete, 0);
+          }
+          continue;
         }
-        if (outer) ops.add(X, g + H + 1, Z, wall, 0); // parapet around the rim
+        const tallOut = outer && H > 8; // raised stands get a facade with window bands; a dug-in rim just gets a low wall
+        for (let y = g + 1; y <= T; y++) {
+          const toBowl = !outer && nbTop.some(v => v !== -999 && v < y);
+          ops.add(X, y, Z, outer ? (tallOut && y % 4 === 2 && y < T - 1 ? B.glass : wall) : (toBowl || y === T) ? B.smooth_stone : B.light_gray_concrete, 0);
+        }
+        if (outer) { // parapet, left open where a path or road arrives (the gates)
+          const gate = [[X - 1, Z], [X + 1, Z], [X, Z - 1], [X, Z + 1]].some(([a, b]) => a >= 0 && b >= 0 && a < S && b < S && roadMask[b * S + a] && !bldMask[b * S + a]);
+          if (!gate) ops.add(X, T + 1, Z, wall, 0);
+        }
       }
     }
     function renderTower(pl) { // curtain-wall tower: per-column height, glass between mullions, a floor every 4 blocks, setbacks with parapets
