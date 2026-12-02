@@ -99,6 +99,16 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
 .optin label{display:flex;gap:10px;align-items:flex-start;font-weight:400;margin:8px 0 0;line-height:1.4}
 .optin input{margin-top:3px;flex:none}
 .optin label[hidden]{display:none}
+.more{border:1px solid var(--line);border-radius:var(--radius);margin:4px 0 6px;background:transparent}
+.more>summary{cursor:pointer;font-weight:700;padding:10px 14px;list-style-position:inside}
+.more>summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.more-body{padding:0 14px 12px}
+.more .grp{border-top:1px solid var(--line);padding:10px 0 4px}
+.more .grp h3{font-size:15px;margin:2px 0 6px}
+.more .optin{margin:8px 0}
+.more label.inline{display:flex;gap:8px;align-items:center;font-weight:400}
+.more-sum{font-size:14px;color:var(--muted);margin:0 0 14px}
+.more-sum .linkbtn{font-size:14px;margin-left:6px}
 .wl-row{display:flex;flex-direction:column;gap:2px;margin:4px 0 0}
 .wl-row output{order:-1;font-weight:700;font-size:17px;font-variant-numeric:tabular-nums}
 .wl-row input[type=range]{width:100%;accent-color:var(--lake);min-height:28px;margin:0}
@@ -135,7 +145,7 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
   <main class="side">
     <h1 class="brand">Town<span>Builder</span></h1>
     <p class="lede">Make a Minecraft Education world of a real place: true-to-life hills, rivers and Great Lakes depths, real streets, buildings at their measured heights, and an optional guided tour for students. Every block is one meter, and the download opens straight in Minecraft Education.</p>
-    <details class="fit" open>
+    <details class="fit">
       <summary>Where it works best</summary>
       <div class="fit-cols">
         <div>
@@ -174,39 +184,6 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
         <p class="facts" id="facts"></p>
       </li>
       <li>
-        <h2>Pick what to include</h2>
-        <p class="step-note">Ground, rivers, lakes and Great Lakes depths are always included.</p>
-        <div class="checks">
-          <label><input type="checkbox" id="fRoads" checked> Roads, sidewalks, bridges and docks</label>
-          <label><input type="checkbox" id="fBuildings" checked> Buildings (with doors and windows)</label>
-          <label><input type="checkbox" id="fTrees" checked> Trees from tree-canopy data</label>
-          <label><input type="checkbox" id="fSigns" checked> Street-name signs at corners</label>
-          <label><input type="checkbox" id="fHeights" checked> Real building heights from lidar</label>
-        </div>
-        <fieldset class="optin" id="bottomOpts">
-          <legend>Lake bottoms</legend>
-          <p class="step-note" id="bottomNote">Lake depths come from NOAA's Great Lakes depth map, which shows the general shape of the bottom (about one reading every 90 m).</p>
-          <label id="tbWrap"><input type="checkbox" id="fTopobathy"> <span>Measured shoreline bottom: sandbars, harbor and river channels from Army Corps and NOAA airborne lidar (1 m detail, out to about 1 km from shore). Adds 1–3 minutes.</span></label>
-          <label id="lcWrap"><input type="checkbox" id="fLakeContours"> <span>Michigan inland lake depths from DNR lake maps (many surveyed decades ago, so expect some change since).</span></label>
-        </fieldset>
-        <fieldset class="optin water" id="waterOpts">
-          <legend>Water level</legend>
-          <label class="twin"><input type="checkbox" id="fTwin"> <span><b>Let students drain the water in the game.</b> Adds a Water switch guide at the start point (or type <code>/function water/toggle</code>) that empties every lake and river so the shape of the land shows, then brings the water back. The drained copy sits 50,000 blocks away, so students won't wander into it. Doubles the download size.</span></label>
-          <p class="step-note wl-note">Water level when the world opens: raise it to show a flood, lower it for a drought or low lake levels.</p>
-          <div class="wl-row">
-            <input type="range" id="waterShift" min="-5" max="5" step="1" value="0" aria-describedby="waterOut">
-            <output id="waterOut" for="waterShift">Today's level</output>
-          </div>
-          <div class="wl-scale" aria-hidden="true"><span>5 m lower</span><span>Today</span><span>5 m higher</span></div>
-        </fieldset>
-        <label for="vscale">Hills</label>
-        <select id="vscale"><option value="1">True height (1 block = 1 m)</option><option value="1.5">1.5× taller, easier to see</option><option value="2">2× taller</option></select>
-        <label for="beyond">Past the edge of your area</label>
-        <select id="beyond"><option value="random">Ordinary Minecraft land keeps going</option><option value="flat">Flat land</option></select>
-        <label for="towers">Skyscrapers taller than Minecraft allows (about 250 m)</label>
-        <select id="towers"><option value="fit">Shorten only the tallest so they fit, keeping their order</option><option value="cap">Keep true heights and cut off at the sky limit</option></select>
-      </li>
-      <li>
         <h2>Start point and tour (optional)</h2>
         <h3 class="sub">Where students start</h3>
         <div class="spawn-row">
@@ -222,6 +199,58 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
       <li>
         <h2>Build and download</h2>
         <p class="step-note">Building runs on this computer and takes a minute or two. Keep this tab open until the download starts.</p>
+        <details class="more" id="more">
+          <summary>More options</summary>
+          <div class="more-body">
+          <section class="grp">
+            <h3>What to include</h3>
+            <p class="step-note">Ground, rivers, lakes and Great Lakes depths are always included.</p>
+            <div class="checks">
+              <label><input type="checkbox" id="fRoads" checked> Roads, sidewalks, bridges and docks</label>
+              <label><input type="checkbox" id="fBuildings" checked> Buildings (with doors and windows)</label>
+              <label><input type="checkbox" id="fTrees" checked> Trees from tree-canopy data</label>
+              <label><input type="checkbox" id="fSigns" checked> Street-name signs at corners</label>
+              <label><input type="checkbox" id="fHeights" checked> Real building heights from lidar</label>
+            </div>
+          </section>
+          <section class="grp">
+            <h3>Water</h3>
+            <fieldset class="optin water" id="waterOpts">
+              <legend>In the game and at the start</legend>
+              <label class="twin"><input type="checkbox" id="fTwin"> <span><b>Let students drain the water in the game.</b> Adds a Water switch guide at the start point (or type <code>/function water/toggle</code>) that empties every lake and river so the shape of the land shows, then brings the water back. The drained copy sits 50,000 blocks away, so students won't wander into it. Doubles the download size.</span></label>
+              <p class="step-note wl-note">Water level when the world opens: raise it to show a flood, lower it for a drought or low lake levels.</p>
+              <div class="wl-row">
+                <input type="range" id="waterShift" min="-5" max="5" step="1" value="0" aria-describedby="waterOut">
+                <output id="waterOut" for="waterShift">Today's level</output>
+              </div>
+              <div class="wl-scale" aria-hidden="true"><span>5 m lower</span><span>Today</span><span>5 m higher</span></div>
+            </fieldset>
+            <fieldset class="optin" id="bottomOpts">
+              <legend>Lake bottoms</legend>
+              <p class="step-note" id="bottomNote">Lake depths come from NOAA's Great Lakes depth map, which shows the general shape of the bottom (about one reading every 90 m).</p>
+              <label id="tbWrap"><input type="checkbox" id="fTopobathy"> <span>Measured shoreline bottom: sandbars, harbor and river channels from Army Corps and NOAA airborne lidar (1 m detail, out to about 1 km from shore). Adds 1–3 minutes.</span></label>
+              <label id="lcWrap"><input type="checkbox" id="fLakeContours"> <span>Michigan inland lake depths from DNR lake maps (many surveyed decades ago, so expect some change since).</span></label>
+            </fieldset>
+          </section>
+          <section class="grp">
+            <h3>Landscape</h3>
+            <label for="vscale">Hills</label>
+            <select id="vscale"><option value="1">True height (1 block = 1 m)</option><option value="1.5">1.5× taller, easier to see</option><option value="2">2× taller</option></select>
+            <label for="beyond">Past the edge of your area</label>
+            <select id="beyond"><option value="random">Ordinary Minecraft land keeps going</option><option value="flat">Flat land</option></select>
+          </section>
+          <section class="grp">
+            <h3>Big cities</h3>
+            <label for="towers">Skyscrapers taller than Minecraft allows (about 250 m)</label>
+            <select id="towers"><option value="fit">Shorten only the tallest so they fit, keeping their order</option><option value="cap">Keep true heights and cut off at the sky limit</option></select>
+          </section>
+          <section class="grp">
+            <h3>Java Edition</h3>
+            <label class="inline"><input type="checkbox" id="fJava"> Download a Java Edition world (.zip) instead of a .mcworld</label>
+          </section>
+          </div>
+        </details>
+        <p class="more-sum" id="moreSum" role="status"></p>
         <button class="btn" type="button" id="build">Build world</button>
         <div class="progress" aria-hidden="true"><i id="bar"></i></div>
         <p class="eta" id="eta" role="status"></p>
@@ -234,10 +263,6 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
             <p class="step-note" id="openHow" style="margin-top:10px">Double-click the .mcworld file to open it in Minecraft Education (or choose Play → Import). Guides, coordinates, daytime and no mobs are already set up.</p>
           </div>
         </div>
-        <details class="adv">
-          <summary>Advanced: Java Edition</summary>
-          <label style="font-weight:400;display:flex;gap:8px;align-items:center"><input type="checkbox" id="fJava"> Download a Java Edition world (.zip) instead of a .mcworld</label>
-        </details>
       </li>
     </ol>
     <footer>
@@ -2200,7 +2225,7 @@ self.onmessage = async ev => {
 const C = window.TownCore;
 const $ = s => document.querySelector(s);
 const store = { get(k, d) { try { const v = localStorage.getItem('tb_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('tb_' + k, JSON.stringify(v)); } catch (e) {} } };
-let state = Object.assign({ lat: 42.4030, lon: -86.2760, zoom: 14, size: 2048, name: 'My Town', tour: [], spawn: null, vscale: '1', towers: 'fit', waterShift: 0, dryTwin: true, features: { roads: true, buildings: true, trees: true, signs: true } }, store.get('state', {}));
+let state = Object.assign({ lat: 42.4030, lon: -86.2760, zoom: 14, size: 2048, name: 'My Town', tour: [], spawn: null, vscale: '1', towers: 'fit', waterShift: 0, dryTwin: false, features: { roads: true, buildings: true, trees: true, signs: true } }, store.get('state', {}));
 const save = () => store.set('state', state);
 // ---------- map
 const map = L.map('map', { zoomControl: true }).setView([state.lat, state.lon], state.zoom);
@@ -2225,6 +2250,7 @@ function drawFrame() {
   const inMI = c.lat > 41.69 && c.lat < 48.3 && c.lng > -90.42 && c.lng < -82.4 && !(c.lat < 45.0 && c.lng < -87.0) && !(c.lat < 42.0 && c.lng > -83.5);
   $('#tbWrap').hidden = !lake; $('#lcWrap').hidden = !inMI; $('#bottomOpts').hidden = !lake && !inMI;
   $('#bottomNote').hidden = !lake;
+  try { updateMore(); } catch (e) { /* first draw happens before the options panel is wired */ }
   markStops(); save();
 }
 map.on('moveend zoomend', drawFrame);
@@ -2250,12 +2276,43 @@ $('#beyond').value = state.beyond || 'random'; $('#beyond').addEventListener('ch
 $('#towers').value = state.towers || 'fit'; $('#towers').addEventListener('change', e => { state.towers = e.target.value; save(); });
 function showWater() {
   const v = Math.max(-5, Math.min(5, +state.waterShift || 0));
-  $('#waterShift').value = v; $('#fTwin').checked = state.dryTwin !== false;
+  $('#waterShift').value = v; $('#fTwin').checked = state.dryTwin === true;
   $('#waterOut').textContent = v === 0 ? "Today's level" : v > 0 ? `${v} m higher` : `${-v} m lower`;
 }
 $('#waterShift').addEventListener('input', e => { state.waterShift = +e.target.value; save(); showWater(); });
 $('#fTwin').addEventListener('change', e => { state.dryTwin = e.target.checked; save(); });
 showWater();
+// ---------- More options: standard settings, a one-line summary, and reset
+const STANDARD = { vscale: '1', beyond: 'random', towers: 'fit', waterShift: 0, dryTwin: false, java: false, features: { roads: true, buildings: true, trees: true, signs: true, heights: true, topobathy: false, lakeContours: false } };
+const FEAT_NAMES = { roads: 'roads', buildings: 'buildings', trees: 'trees', signs: 'street signs', heights: 'measured heights' };
+$('#fJava').checked = state.java === true; $('#fJava').addEventListener('change', e => { state.java = e.target.checked; save(); });
+function moreChanges() {
+  const c = [], f = state.features;
+  for (const k in FEAT_NAMES) if (f[k] === false) c.push('no ' + FEAT_NAMES[k]);
+  if (f.topobathy === true && !$('#tbWrap').hidden) c.push('measured shoreline bottom');
+  if (f.lakeContours === true && !$('#lcWrap').hidden) c.push('Michigan lake depths');
+  if (state.dryTwin === true) c.push('students can drain the water');
+  const v = +state.waterShift || 0; if (v) c.push(v > 0 ? `water ${v} m higher` : `water ${-v} m lower`);
+  if (String(state.vscale) !== '1') c.push(`hills ${state.vscale}× taller`);
+  if ((state.beyond || 'random') !== 'random') c.push('flat land past the edge');
+  if ((state.towers || 'fit') !== 'fit') c.push('skyscrapers cut off');
+  if (state.java === true) c.push('Java Edition');
+  return c;
+}
+function updateMore() {
+  const c = moreChanges(), el = $('#moreSum'); el.textContent = '';
+  if (!c.length) { el.textContent = 'Standard world: real terrain and water, streets, buildings at measured heights, trees and street signs.'; return; }
+  el.append(`Changed from standard: ${c.join(', ')}.`);
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'linkbtn'; b.textContent = 'Reset to standard'; b.addEventListener('click', resetMore); el.append(b);
+}
+function resetMore() {
+  Object.assign(state, JSON.parse(JSON.stringify({ vscale: STANDARD.vscale, beyond: STANDARD.beyond, towers: STANDARD.towers, waterShift: 0, dryTwin: false, java: false })));
+  state.features = Object.assign({}, state.features, STANDARD.features); save();
+  for (const [id, k] of [['#fRoads', 'roads'], ['#fBuildings', 'buildings'], ['#fTrees', 'trees'], ['#fSigns', 'signs'], ['#fHeights', 'heights'], ['#fTopobathy', 'topobathy'], ['#fLakeContours', 'lakeContours']]) $(id).checked = !!state.features[k];
+  $('#vscale').value = state.vscale; $('#beyond').value = state.beyond; $('#towers').value = state.towers; $('#fJava').checked = false; showWater(); updateMore();
+}
+$('#more').addEventListener('change', updateMore); $('#more').addEventListener('input', updateMore);
+updateMore();
 // ---------- tour
 // one click mode at a time: null, 'tour' or 'spawn'
 let mode = null; const pins = L.layerGroup().addTo(map); let spawnPin = null;
@@ -2333,7 +2390,7 @@ $('#build').addEventListener('click', () => {
   $('#build').disabled = true; $('#build').textContent = 'Building…';
   const w = new Worker(workerURL); const t0 = performance.now();
   // time estimate: start from typical build times for this size, then trust the measured pace more as progress grows
-  const typical = (({ 1024: 45, 2048: 100, 3072: 180, 4096: 280 }[state.size] || 120) + (state.features.topobathy === true && !$('#tbWrap').hidden ? { 1024: 40, 2048: 80, 3072: 130, 4096: 180 }[state.size] || 90 : 0)) * (state.dryTwin !== false ? 1.35 : 1);
+  const typical = (({ 1024: 45, 2048: 100, 3072: 180, 4096: 280 }[state.size] || 120) + (state.features.topobathy === true && !$('#tbWrap').hidden ? { 1024: 40, 2048: 80, 3072: 130, 4096: 180 }[state.size] || 90 : 0)) * (state.dryTwin === true ? 1.35 : 1);
   let frac = 0;
   const fmt = sec => sec < 60 ? `${Math.max(5, Math.round(sec / 5) * 5)} sec` : `${Math.round(sec / 60)} min`;
   const clock = sec => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
@@ -2367,7 +2424,7 @@ $('#build').addEventListener('click', () => {
       download(new Blob([d.zip], { type: 'application/octet-stream' }), lastName);
     }
   };
-  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: Object.assign({}, state.features, { topobathy: state.features.topobathy === true && !$('#tbWrap').hidden, lakeContours: state.features.lakeContours === true && !$('#lcWrap').hidden }), vscale: +state.vscale, towers: state.towers || 'fit', beyond: state.beyond || 'random', waterShift: Math.max(-5, Math.min(5, +state.waterShift || 0)), dryTwin: state.dryTwin !== false, tour: state.tour, spawn: state.spawn, forceBackup: /[?&]backup=1/.test(location.search), keep: /[?&]keep=1/.test(location.search), format: $('#fJava').checked ? 'java' : 'bedrock' });
+  w.postMessage({ lat: state.lat, lon: state.lon, size: state.size, name: state.name.trim() || 'My Town', features: Object.assign({}, state.features, { topobathy: state.features.topobathy === true && !$('#tbWrap').hidden, lakeContours: state.features.lakeContours === true && !$('#lcWrap').hidden }), vscale: +state.vscale, towers: state.towers || 'fit', beyond: state.beyond || 'random', waterShift: Math.max(-5, Math.min(5, +state.waterShift || 0)), dryTwin: state.dryTwin === true, tour: state.tour, spawn: state.spawn, forceBackup: /[?&]backup=1/.test(location.search), keep: /[?&]keep=1/.test(location.search), format: state.java === true ? 'java' : 'bedrock' });
 });
 $('#dlWorld').addEventListener('click', () => { if (lastZip) download(new Blob([lastZip], { type: 'application/octet-stream' }), lastName); });
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
