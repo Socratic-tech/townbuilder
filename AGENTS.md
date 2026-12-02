@@ -118,7 +118,7 @@ The sections run in this order. Search for the `// ---------- ` comments.
 11. **Lighthouses, trees** (templates; canopy-driven), **street signs** (on an oak fence post, with the name on **both** sides; may stand on sidewalks), **tour NPC** positions.
 12. **Water:**
     - **Starting level** (`opts.waterShift`, ±5 m in the UI, times the vertical scale; `opts.drain` still exists in core but has no UI). Applied **after** all features and before spawn: raising floods outward from every water body (bucket fill, highest level wins); lowering drops every level and dries cells whose bottom is above it. `meta.water` records it.
-    - **In-game drain switch** (`opts.dryTwin`, on by default in the UI): the writers emit a second copy of every chunk at `TWIN_OFFC = max(NC + 4, 3125)` chunks east (`TWIN_OFF` = 50,000 blocks, out of wandering range) with no lake or river water (`chunkSections(cx, cz, dry)`; sign block entities shifted). The behavior pack gets `water/toggle` (tag by position, slow falling, `tp ~±OFF`), `water/toggle_all`, `water/drain`, `water/fill`, and a "Water switch" NPC at spawn + 2 in both copies (`schedule on_area_loaded`). The pack is written when there's a tour **or** a twin. Java gets the twin chunks but no pack.
+    - **In-game drain switch** (`opts.dryTwin`, **off** by default; opt-in under More options): the writers emit a second copy of every chunk at `TWIN_OFFC = max(NC + 4, 3125)` chunks east (`TWIN_OFF` = 50,000 blocks, out of wandering range) with no lake or river water (`chunkSections(cx, cz, dry)`; sign block entities shifted). The behavior pack gets `water/toggle` (tag by position, slow falling, `tp ~±OFF`), `water/toggle_all`, `water/drain`, `water/fill`, and a "Water switch" NPC at spawn + 2 in both copies (`schedule on_area_loaded`). The pack is written when there's a tour **or** a twin. Java gets the twin chunks but no pack.
 13. **Spawn:** the teacher's pick (flag on the map), then next to tour stop 1, then the center; always on open dry ground. `spawnradius` is set to 0.
 14. **Writers:**
    - **Bedrock:** LevelDB written directly (no Chunker needed); see the format notes below.
@@ -188,6 +188,7 @@ Block states are written in **Java naming** (`st(name, props)`); `bedrockOf()` m
 - **Never edit `index.html` directly.** It's overwritten by `build.py`. Also update `dev/` only when you intend to.
 - **`elev` is mutated** by `generateWorld`; pass a copy (`Float32Array.from(elev)`) if you reuse it.
 - **Node vs browser:** core must stay DOM-free. The worker gets core via `self.TownCore`; Node via `require('./src/core.js')`.
+- **Page layout:** three steps (area → start point and tour → build). Every setting lives in the closed **More options** panel in step 3, with `STANDARD` defaults, a summary line (`updateMore`) and Reset to standard (`resetMore`). Keep new options there, and add them to `STANDARD`, `moreChanges` and `resetMore`.
 - **New UI options:**
   - save them in `state` (localStorage key `tb_state`), send them in the worker message, and thread them into `generateWorld` opts;
   - **opt-in features default to off** (`=== true`), while the regular features default to on (`!== false`).
