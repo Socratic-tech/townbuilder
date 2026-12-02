@@ -38,6 +38,12 @@ const osm = [
   way({ 'building:part': 'yes', height: '180' }, sq(400, 120, 18)),
   way({ 'building:part': 'yes', height: '420' }, sq(400, 120, 9)),
   way({ building: 'house' }, sq(80, 120, 6)),
+  // roof shapes: tagged (gabled across, dome, skillion) and two untagged shops whose roofs only the lidar shows (gabled, hipped)
+  way({ building: 'house', 'roof:shape': 'gabled', 'roof:orientation': 'across' }, sq(110, 120, 6)),
+  way({ building: 'church', 'roof:shape': 'dome' }, sq(110, 160, 8)),
+  way({ building: 'shed', 'roof:shape': 'skillion', 'roof:direction': 'S' }, sq(80, 160, 4)),
+  way({ building: 'retail' }, [[60, 300], [80, 300], [80, 316], [60, 316], [60, 300]]),
+  way({ building: 'retail' }, [[420, 300], [440, 300], [440, 320], [420, 320], [420, 300]]),
   // airport: runway 10/28 with a taxiway and apron; a football stadium with its field
   way({ aeroway: 'runway', ref: '10/28', width: '30' }, [[20, 30], [480, 30]]),
   way({ aeroway: 'taxiway' }, [[60, 50], [440, 50]]),
@@ -52,12 +58,14 @@ for (const format of ['bedrock', 'java']) {
   const t0 = Date.now(); logs.length = 0;
   // synthetic lidar over the stadium: stands 4-18 m rising outward around a field at ground level
   const lx = [], lz = [], le = []; for (let z = 130; z < 190; z++) for (let x = 220; x < 280; x++) { const r = Math.max(Math.abs(x - 250), Math.abs(z - 160)); const H = r < 22 ? 0.2 : 4 + (r - 22) * 1.7; lx.push(x + 0.5); lz.push(z + 0.5); le.push(elev[z * S + x] + H); }
+  for (let z = 300; z < 316; z += 0.5) for (let x = 60; x < 80; x += 0.5) { lx.push(x + 0.25); lz.push(z + 0.25); le.push(elev[(z | 0) * S + (x | 0)] + 4 + 0.7 * Math.min(z - 300, 316 - z)); }
+  for (let z = 300; z < 320; z += 0.5) for (let x = 420; x < 440; x += 0.5) { lx.push(x + 0.25); lz.push(z + 0.25); le.push(elev[(z | 0) * S + (x | 0)] + 4 + 0.7 * Math.min(z - 300, 320 - z, x - 420, 440 - x)); }
   const gl = []; for (let k = 0; k < 2000; k++) { const x = Math.floor(Math.random() * S), z = Math.floor(Math.random() * S); gl.push([x + 0.5, z + 0.5, elev[z * S + x]]); }
   const lidar = { n: lx.length, x: Float32Array.from(lx), z: Float32Array.from(lz), e: Float32Array.from(le), gn: gl.length, gx: Float32Array.from(gl.map(g => g[0])), gz: Float32Array.from(gl.map(g => g[1])), ge: Float32Array.from(gl.map(g => g[2])) };
   const res = C.generateWorld({ area, elev: Float32Array.from(elev), bathy: null, osm, fema: [], canopy: null, tour: [], lidar }, opts(format), m => logs.push(m));
   const dir = path.join(out, format); fs.rmSync(dir, { recursive: true, force: true });
   for (const [p, d] of Object.entries(res.files)) { const fp = path.join(dir, p); fs.mkdirSync(path.dirname(fp), { recursive: true }); fs.writeFileSync(fp, d); }
-  const need = [/Roads: .*\((\d+) raised/, /tall building/, /Buildings: [1-9]/, /elevated platforms/, /Street signs: [1-9]/, /Open-air stadiums and grandstands: 1/, /Sports fields: 1, runways: 1/];
+  const need = [/Roads: .*\((\d+) raised/, /tall building/, /Buildings: [1-9]/, /elevated platforms/, /Street signs: [1-9]/, /Open-air stadiums and grandstands: 1/, /Sports fields: 1, runways: 1/, /Roofs: .*dome.*\(2 shapes read from lidar\)/];
   const raised = +((logs.join('\n').match(/\((\d+) raised/) || [])[1] || 0);
   const bad = need.filter(r => !logs.some(l => r.test(l))).map(String);
   if (raised < 2) bad.push('expected the overpass and the elevated rail to be raised, got ' + raised);
