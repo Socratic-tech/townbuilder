@@ -846,7 +846,7 @@ function generateWorld(input, opts, log) {
     const IMG = input.imagery && input.imagery.G === (S >> 1) ? input.imagery : null;
     // reference colors after calibrating the photo so that the town's asphalt reads as 100 (photos vary in exposure and season)
     const ROOF_PHOTO = [[B.black_concrete, 55, 55, 58], [B.deepslate_tiles, 78, 78, 82], [B.gray_concrete, 100, 100, 100], [B.light_gray_concrete, 128, 128, 128], [B.smooth_stone, 150, 150, 148], [B.white_concrete, 178, 180, 180],
-      [B.brown_terracotta, 96, 80, 70], [B.dark_oak_planks, 76, 65, 58], [B.terracotta, 122, 92, 76], [B.red_terracotta, 120, 70, 60], [B.green_terracotta, 78, 94, 74], [B.cyan_terracotta, 84, 95, 106], [B.smooth_sandstone, 142, 130, 106]];
+      [B.brown_terracotta, 96, 80, 70], [B.dark_oak_planks, 76, 65, 58], [B.terracotta, 122, 92, 76], [B.red_terracotta, 120, 70, 60], [B.cyan_terracotta, 84, 95, 106], [B.smooth_sandstone, 142, 130, 106]];
     let roadLum = 0;
     if (IMG) { const L = []; for (let i = 0; i < S * S; i += 7) if (roadMask[i] === 1) { const gi = ((i / S | 0) >> 1) * IMG.G + ((i % S) >> 1), r = IMG.rgb[gi * 3], g = IMG.rgb[gi * 3 + 1], b = IMG.rgb[gi * 3 + 2]; if (g > r + 10 && g > b + 6) continue; if (r + g + b > 30) L.push((r + g + b) / 3); }
       L.sort((p, q) => p - q); roadLum = L.length > 50 ? L[Math.floor(L.length * 0.4)] : 128; }
