@@ -32,7 +32,15 @@ a{color:var(--lake)}
 .side{padding:28px 32px 64px;max-width:720px}
 .brand{font-family:"Pixelify Sans",monospace;font-weight:600;font-size:40px;line-height:1.05;letter-spacing:.5px;margin:0 0 8px;color:var(--grass)}
 .brand span{color:var(--lake)}
-.lede{color:var(--muted);margin:0 0 28px;max-width:60ch}
+.lede{color:var(--muted);margin:0 0 18px;max-width:60ch}
+.fit{border-left:4px solid var(--lake);background:var(--lake-soft);border-radius:0 var(--radius) var(--radius) 0;padding:10px 14px;margin:0 0 28px}
+.fit summary{font-weight:700;cursor:pointer;padding:2px 0}
+.fit summary:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+.fit-cols{display:grid;grid-template-columns:1fr;gap:4px 22px;margin-top:6px}
+@media (min-width:1300px){.fit-cols{grid-template-columns:1fr 1fr}}
+.fit h3{font-size:15px;margin:8px 0 4px}
+.fit ul{margin:0;padding-left:18px;font-size:14.5px;line-height:1.45}
+.fit li{margin:3px 0}
 ol.steps{list-style:none;margin:0;padding:0;counter-reset:s}
 ol.steps>li{counter-increment:s;position:relative;padding:0 0 28px 52px;border-left:2px dashed var(--line);margin-left:16px}
 ol.steps>li:last-child{border-left-color:transparent}
@@ -120,6 +128,32 @@ footer{margin-top:24px;font-size:13px;color:var(--muted);border-top:1px solid va
   <main class="side">
     <h1 class="brand">Town<span>Builder</span></h1>
     <p class="lede">Make a Minecraft Education world of a real place: true-to-life hills, rivers and Great Lakes depths, real streets, buildings at their measured heights, and an optional guided tour for students. Every block is one meter, and the download opens straight in Minecraft Education.</p>
+    <details class="fit" open>
+      <summary>Where it works best</summary>
+      <div class="fit-cols">
+        <div>
+          <h3>Great for</h3>
+          <ul>
+            <li>Towns, neighborhoods and downtowns in the United States, 1 to 2 km across</li>
+            <li>Places that are well mapped on OpenStreetMap (if your streets and buildings show on the map here, you're set)</li>
+            <li>Lakeshores and riverfronts, especially on the Great Lakes</li>
+            <li>A city's downtown, built one district at a time</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Expect less</h3>
+          <ul>
+            <li>Outside the US: hills and streets still work, but building heights are estimates and lake depths are missing</li>
+            <li>A whole city at once: the largest area is 4 km, and big areas are slow on school laptops</li>
+            <li>Exact replicas: buildings are simplified shapes with empty floors, so famous landmarks may need finishing by hand</li>
+            <li>Skyscrapers over about 250 m, which are shortened or cut off to fit Minecraft</li>
+            <li>Anything underground: tunnels, subways and basements aren't built</li>
+            <li>Mountains: very tall terrain is squeezed to fit Minecraft's height limit</li>
+            <li>Brand-new construction, until it shows up in the map and government data</li>
+          </ul>
+        </div>
+      </div>
+    </details>
     <ol class="steps">
       <li>
         <h2>Choose your area</h2>
@@ -331,6 +365,8 @@ function st(name, props) {
   return i;
 }
 const B = {};
+B.iron_bars = st('iron_bars', { north: 'false', south: 'false', east: 'false', west: 'false', waterlogged: 'false' });
+B.oak_fence = st('oak_fence', { north: 'false', south: 'false', east: 'false', west: 'false', waterlogged: 'false' });
 ['air', 'bedrock', 'stone', 'dirt', 'sand', 'gravel', 'water', 'gray_concrete', 'yellow_concrete', 'smooth_stone', 'polished_andesite', 'dirt_path',
   'stone_bricks', 'spruce_planks', 'glass', 'oak_planks', 'birch_planks', 'white_terracotta', 'light_gray_terracotta', 'smooth_sandstone', 'bricks',
   'terracotta', 'brown_terracotta', 'quartz_block', 'light_gray_concrete', 'white_concrete', 'red_terracotta', 'deepslate_tiles', 'dark_oak_planks',
@@ -342,6 +378,7 @@ B.spruce_slab = st('spruce_slab', { type: 'bottom', waterlogged: 'false' });
 B.road_slab = st('polished_deepslate_slab', { type: 'bottom', waterlogged: 'false' });
 B.walk_slab = st('smooth_stone_slab', { type: 'bottom', waterlogged: 'false' });
 B.lot_slab = st('polished_andesite_slab', { type: 'bottom', waterlogged: 'false' });
+B.blackstone_slab = st('polished_blackstone_slab', { type: 'bottom', waterlogged: 'false' });
 B.wall = st('stone_brick_wall', { east: 'none', north: 'none', south: 'none', up: 'true', waterlogged: 'false', west: 'none' });
 for (const w of ['oak', 'birch', 'spruce']) { B[w + '_log'] = st(w + '_log', { axis: 'y' }); B[w + '_leaves'] = st(w + '_leaves', { distance: '1', persistent: 'true', waterlogged: 'false' }); }
 const FACES = ['north', 'south', 'west', 'east'];
@@ -624,7 +661,8 @@ function generateWorld(input, opts, log) {
     for (const w of ways) if (w.tags.amenity === 'parking' && w.geometry.length > 3 && !w.tags.parking?.includes('underground') && w.tags.parking !== 'multi-storey') {
       const tmp = w.geometry.map(g => PB(g.lat, g.lon)); fillPolygon(rsurf, S, S, tmp, B.polished_andesite); fillPolygon(roadMask, S, S, tmp, 2);
     }
-    const roads = ways.filter(w => RW[w.tags.highway] && !(w.tags.tunnel && w.tags.tunnel !== 'no') && w.tags.covered !== 'yes' && w.tags.highway !== 'raceway' && w.tags.indoor !== 'yes' && !(w.tags.layer && +w.tags.layer < 0));
+    const roads = ways.filter(w => RW[w.tags.highway] && !(w.tags.tunnel && w.tags.tunnel !== 'no') && w.tags.covered !== 'yes' && !(w.tags.level && /^-|;-/.test(w.tags.level) && !(w.tags.bridge && w.tags.bridge !== 'no')) && w.tags.highway !== 'raceway' && w.tags.indoor !== 'yes' && !(w.tags.layer && +w.tags.layer < 0));
+    const PEDW = { footway: 1, path: 1, steps: 1, pedestrian: 1, cycleway: 1, bridleway: 1, corridor: 1 };
     const lanesOf = w => { const n = parseInt(w.tags.lanes); return n > 0 && n < 12 && !SURF[w.tags.highway] ? n : 0; };
     const widthOf = w => { const n = lanesOf(w), base = RW[w.tags.highway]; return n ? Math.max(base * 0.8, Math.min(30, n * 3.3 + 1)) : base; };
     const laneMask = new Uint8Array(S * S);
@@ -636,7 +674,7 @@ function generateWorld(input, opts, log) {
     for (const w of roads) {
       const pts = w.geometry.map(g => PB(g.lat, g.lon)); const hw = w.tags.highway;
       const RWw = widthOf(w);
-      if (w.tags.bridge && w.tags.bridge !== 'no') { bridges.push({ pts, hw, w: RWw, layer: +w.tags.layer || 1, surf: SURF[hw] || B.polished_deepslate }); continue; }
+      if (w.tags.bridge && w.tags.bridge !== 'no') { bridges.push({ pts, hw, w: RWw, layer: +w.tags.layer || 1, surf: SURF[hw] || B.polished_deepslate, ped: !!PEDW[hw], steps: hw === 'steps' }); continue; }
       drawLine(rsurf, S, S, pts, RWw, SURF[hw] || B.gray_concrete);
       drawLine(roadMask, S, S, pts, RWw, SURF[hw] ? 3 : 1);
       { const n = lanesOf(w), oneway = w.tags.oneway === 'yes' || hw === 'motorway' || /_link$/.test(hw); // dashed white lines between lanes
@@ -682,11 +720,30 @@ function generateWorld(input, opts, log) {
     // apply: road becomes the ground surface (cut or fill), with half-slabs on .5 steps
     const SLAB = new Map([[B.polished_deepslate, B.road_slab], [B.yellow_concrete, B.road_slab], [B.white_concrete, B.road_slab], [B.smooth_stone, B.walk_slab], [B.polished_andesite, B.lot_slab]]);
     const roadY = new Int16Array(S * S).fill(-999); roadSurf = new Float32Array(S * S).fill(NaN);
+    // zebra crosswalks on each street just outside its intersections (vehicle roads, not highways)
+    const crossMask = new Uint8Array(S * S);
+    { const CROSS = { primary: 1, secondary: 1, tertiary: 1, residential: 1, unclassified: 1, living_street: 1, primary_link: 1, secondary_link: 1, tertiary_link: 1 };
+      const nodeWays = new Map(), K = (x, z) => Math.round(x) + ',' + Math.round(z);
+      for (const w of roads) { if (!CROSS[w.tags.highway] || (w.tags.bridge && w.tags.bridge !== 'no')) continue; const pts = w.geometry.map(g => PB(g.lat, g.lon));
+        pts.forEach((p, k) => { const key = K(p[0], p[1]); if (!nodeWays.has(key)) nodeWays.set(key, []); nodeWays.get(key).push({ w, pts, k }); }); }
+      for (const [key, list] of nodeWays) {
+        const names = new Set(list.map(e => e.w.tags.name || e.w.id || Math.random())); if (list.length < 3 && names.size < 2) continue;
+        const maxW = Math.max(...list.map(e => widthOf(e.w)));
+        for (const e of list) for (const dir of [-1, 1]) {
+          const q = e.pts[e.k + dir]; if (!q) continue; const p = e.pts[e.k];
+          let dx = q[0] - p[0], dz = q[1] - p[1]; const L = Math.hypot(dx, dz); if (L < maxW / 2 + 6) continue; dx /= L; dz /= L;
+          const W = widthOf(e.w), d0 = maxW / 2 + 1.5;
+          for (let t = -W / 2 + 1; t <= W / 2 - 1; t += 2) for (let a = 0; a < 3; a += 0.5) {
+            const x = Math.floor(p[0] + dx * (d0 + a) - dz * t), z = Math.floor(p[1] + dz * (d0 + a) + dx * t); if (x >= 0 && z >= 0 && x < S && z < S) crossMask[z * S + x] = 1; }
+        }
+      }
+    }
     const rsl = new Uint16Array(S * S); // surface block per road pixel
     for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) {
       const i = z * S + x; let s = rsurf[i]; if (!s || wl[i] !== -999) continue;
       const t = terrY(i); let h = rh[i] === rh[i] ? Math.min(t + 3, Math.max(t - 3, rh[i])) : t;
-      if (ctr[i] && s === B.gray_concrete && (((x + z) / 3) | 0) % 2 === 0) s = B.yellow_concrete;
+      if (crossMask[i] && s === B.gray_concrete) s = B.white_concrete;
+      else if (ctr[i] && s === B.gray_concrete && (((x + z) / 3) | 0) % 2 === 0) s = B.yellow_concrete;
       else if (laneMask[i] && s === B.gray_concrete && !ctr[i] && (((x + z) / 3) | 0) % 2 === 0) s = B.white_concrete;
       if (s === B.gray_concrete) s = B.polished_deepslate; // asphalt: full block and slab share one texture
       rsl[i] = s; roadSurf[i] = SLAB.get(s) ? Math.round(h * 2) / 2 : Math.round(h);
@@ -808,43 +865,93 @@ function generateWorld(input, opts, log) {
       }
       br.need = need; let mx = -Infinity; for (const v of need) if (v > mx) mx = v; br.maxNeed = mx;
     }
-    // ends that join other bridge segments take the larger height of the segments meeting there (two passes to spread along a chain)
+    // ends that join other bridge segments take the larger height of the segments meeting there (passes spread it along a chain).
+    // Rail decks are placed first; walkways and stairs that end next to one meet it at platform level.
     const endMap = new Map(); for (const br of bridges) for (const e of [0, 1]) { const p = e ? br.sm[br.sm.length - 1] : br.sm[0], k = key(p[0], p[1]); if (!endMap.has(k)) endMap.set(k, []); endMap.get(k).push([br, e]); }
     for (const br of bridges) for (const e of [0, 1]) { const p = e ? br.sm[br.sm.length - 1] : br.sm[0]; if ((endMap.get(key(p[0], p[1])) || []).length < 2) br.endG[e] = true; } // a dead end sits on the ground
-    for (const br of bridges) br.endV = br.endH.map((h, e) => { if (br.endG[e]) return h; const p = e ? br.sm[br.sm.length - 1] : br.sm[0], x = Math.floor(p[0]), z = Math.floor(p[1]), wet = x >= 0 && z >= 0 && x < S && z < S && wl[z * S + x] !== -999;
-      const own = wet ? h + 2 : h + CLEAR; return Math.max(isFinite(br.maxNeed) ? br.maxNeed : -Infinity, own); });
-    for (let pass = 0; pass < 3; pass++) for (const list of endMap.values()) { let v = -Infinity; for (const [br, e] of list) if (!br.endG[e]) v = Math.max(v, br.endV[e]); if (isFinite(v)) for (const [br, e] of list) if (!br.endG[e]) br.endV[e] = v; }
+    const railDeck = new Int16Array(S * S).fill(-999);
+    const nearDeck = (p, R) => { let best = -999, bd = Infinity; const x0 = Math.floor(p[0]), z0 = Math.floor(p[1]); for (let dz = -R; dz <= R; dz++) for (let dx = -R; dx <= R; dx++) { const x = x0 + dx, z = z0 + dz; if (x < 0 || z < 0 || x >= S || z >= S) continue; const v = railDeck[z * S + x]; if (v !== -999 && dx * dx + dz * dz < bd) { bd = dx * dx + dz * dz; best = v; } } return best; };
+    const settleEnds = list => {
+      for (const br of list) br.endV = br.endH.map((h, e) => { if (br.endG[e]) return h; const p = e ? br.sm[br.sm.length - 1] : br.sm[0], x = Math.floor(p[0]), z = Math.floor(p[1]), wet = x >= 0 && z >= 0 && x < S && z < S && wl[z * S + x] !== -999;
+        if (!br.rail) { const d = nearDeck(p, 10); if (d !== -999) return d + 1; } // station walkway or stair meeting an elevated platform
+        const own = wet ? h + 2 : h + CLEAR; return Math.max(isFinite(br.maxNeed) && !br.steps ? br.maxNeed : -Infinity, own); });
+      for (let pass = 0; pass < 3; pass++) for (const l of endMap.values()) { let v = -Infinity; for (const [br, e] of l) if (!br.endG[e] && list.includes(br)) v = Math.max(v, br.endV[e]); if (isFinite(v)) for (const [br, e] of l) if (!br.endG[e] && list.includes(br)) br.endV[e] = v; }
+    };
     const btmp = new Int32Array(S * S).fill(-1); let nOver = 0;
-    for (const br of bridges) {
+    const slabOf = surf => surf === B.polished_deepslate ? B.road_slab : surf === B.smooth_stone ? B.walk_slab : surf === B.polished_blackstone ? B.blackstone_slab : surf;
+    const stamp = br => {
       const { sm, sd, len, need } = br, n = sm.length, a0 = isFinite(br.endV[0]) ? br.endV[0] : SEA + 1, a1 = isFinite(br.endV[1]) ? br.endV[1] : a0;
       const hgt = new Float32Array(n);
       for (let k = 0; k < n; k++) hgt[k] = a0 + (a1 - a0) * (len ? sd[k] / len : 0);
-      for (let j = 0; j < n; j++) if (isFinite(need[j])) for (let k = 0; k < n; k++) { const v = need[j] - GRADE * Math.abs(sd[k] - sd[j]); if (v > hgt[k]) hgt[k] = v; }
+      if (!br.steps) for (let j = 0; j < n; j++) if (isFinite(need[j])) for (let k = 0; k < n; k++) { const v = need[j] - GRADE * Math.abs(sd[k] - sd[j]); if (v > hgt[k]) hgt[k] = v; }
       let lifted = false; for (let k = 0; k < n; k++) if (isFinite(need[k]) && hgt[k] > a0 + 2) lifted = true; if (lifted) nOver++;
-      // stamp: each deck pixel takes the height of its nearest centerline sample
       const r = br.w / 2 + 0.5, touched = [];
       for (let k = 0; k < n; k++) { const [cx, cz] = sm[k];
         for (let z = Math.max(0, Math.floor(cz - r)); z <= Math.min(S - 1, Math.ceil(cz + r)); z++) for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(S - 1, Math.ceil(cx + r)); x++) { const dx = x + 0.5 - cx, dz = z + 0.5 - cz; if (dx * dx + dz * dz > r * r) continue; const i = z * S + x; if (btmp[i] < 0) touched.push(i); btmp[i] = k; } }
       const isDeck = i => btmp[i] >= 0;
+      const dirAt = k => { const a = sm[Math.max(0, k - 1)], b = sm[Math.min(n - 1, k + 1)]; let ux = b[0] - a[0], uz = b[1] - a[1]; const L = Math.hypot(ux, uz) || 1; return [ux / L, uz / L]; };
+      const offs = br.rail ? trackOffsets(br.tracks) : [], bedMax = br.rail ? Math.max(...offs.map(Math.abs)) + 1.1 : 0;
       for (const i of touched) {
         const x = i % S, z = (i / S) | 0, k = btmp[i];
         let h = br.rail ? Math.round(hgt[k]) : Math.round(hgt[k] * 2) / 2; const y = Math.floor(h), half = h - y >= 0.5;
         if (roadSurf[i] === roadSurf[i] && roadSurf[i] >= h - 0.25 && (sd[k] < r + 2 || len - sd[k] < r + 2)) continue; // the approach road already carries this part
-        if (y <= top[i] && wl[i] === -999 && railY[i] === -999 && roadSurf[i] !== roadSurf[i]) { top[i] = y; mat[i] = br.surf; if (half) ops.add(x, y + 1, z, br.surf === B.polished_deepslate ? B.road_slab : br.surf === B.smooth_stone ? B.walk_slab : br.surf, 0); if (!roadMask[i]) roadMask[i] = br.rail ? 4 : 1; continue; }
-        ops.add(x, y, z, br.surf, 0); if (half) ops.add(x, y + 1, z, br.surf === B.polished_deepslate ? B.road_slab : br.surf === B.smooth_stone ? B.walk_slab : br.surf, 0);
-        for (let kk = half ? 2 : 1; kk <= 3; kk++) ops.add(x, y + kk, z, B.air, 0);
-        if (!roadMask[i]) roadMask[i] = br.rail ? 4 : 1;
+        if (y <= top[i] && wl[i] === -999 && railY[i] === -999 && roadSurf[i] !== roadSurf[i]) { top[i] = y; mat[i] = br.rail ? B.gravel : br.surf; if (half) ops.add(x, y + 1, z, slabOf(br.surf), 0); if (!roadMask[i]) roadMask[i] = br.rail ? 4 : 1; continue; }
         const edge = (x > 0 && !isDeck(i - 1)) || (x < S - 1 && !isDeck(i + 1)) || (z > 0 && !isDeck(i - S)) || (z < S - 1 && !isDeck(i + S));
-        if (edge && y > top[i] + 1) ops.add(x, y + (half ? 2 : 1), z, br.rail ? B.iron_block : B.wall, 0);
+        if (!roadMask[i]) roadMask[i] = br.rail ? 4 : 1;
+        if (br.rail) { // open steel structure: a bed under each track, girders beneath, a gap between tracks, railings at the sides
+          const [ux, uz] = dirAt(k), d = (x + 0.5 - sm[k][0]) * -uz + (z + 0.5 - sm[k][1]) * ux;
+          const bed = offs.some(o => Math.abs(d - o) <= 1.1), girder = offs.some(o => Math.abs(d - o) <= 0.5);
+          railDeck[i] = y;
+          if (bed) { ops.add(x, y, z, B.polished_blackstone, 0); if (girder && y - 1 > top[i]) ops.add(x, y - 1, z, B.polished_blackstone, 0); }
+          else if (Math.abs(d) > bedMax - 0.2) { ops.add(x, y, z, B.blackstone_slab, 0); if (edge) ops.add(x, y + 1, z, B.iron_bars, 0); }
+          for (let kk = 1; kk <= 3; kk++) if (!(edge && kk === 1 && !bed)) ops.add(x, y + kk, z, B.air, 0);
+          continue;
+        }
+        ops.add(x, y, z, br.surf, 0); if (half) ops.add(x, y + 1, z, slabOf(br.surf), 0);
+        for (let kk = half ? 2 : 1; kk <= 3; kk++) ops.add(x, y + kk, z, B.air, 0);
+        if (edge && y > top[i] + 1) ops.add(x, y + (half ? 2 : 1), z, br.ped ? B.iron_bars : B.wall, 0);
       }
-      // piers every ~14 m where the deck is high, kept off the roads, rails and paths underneath
-      for (let k = 0; k < n; k += 14) { const [cx, cz] = sm[k], x = Math.floor(cx), z = Math.floor(cz); if (x < 1 || z < 1 || x >= S - 1 || z >= S - 1) continue; const y = Math.floor(br.rail ? Math.round(hgt[k]) : Math.round(hgt[k] * 2) / 2);
-        for (const [px, pz] of [[x, z], [x + 1, z], [x, z + 1], [x + 1, z + 1]]) { const i = pz * S + px; if (y - top[i] < 4 || (roadSurf[i] === roadSurf[i] && wl[i] === -999) || railY[i] !== -999) continue; for (let yy = (wl[i] !== -999 ? top[i] : top[i]) + 1; yy < y; yy++) ops.add(px, yy, pz, br.rail ? B.polished_blackstone : B.stone_bricks, 0); } }
-      if (br.rail) for (const d of trackOffsets(br.tracks)) { // rails on the elevated deck
-        const pts2 = offsetLine(sm.filter((_, k) => k % 2 === 0).concat([sm[n - 1]]), d);
-        for (const [x, z, ew] of alongLine(pts2)) { const i = z * S + x; if (btmp[i] < 0) continue; const y = Math.round(hgt[btmp[i]]); if (y > top[i] || roadSurf[i] !== roadSurf[i]) ops.add(x, y + 1, z, rail(ew), 0); }
+      if (br.rail) { // paired steel columns at the sides with a cross beam, every 12 m; never in the roadway
+        for (let k = 6; k < n - 3; k += 12) { const [ux, uz] = dirAt(k), [cx, cz] = sm[k], y = Math.round(hgt[k]), side = bedMax + 0.4;
+          let ok = 0; const cols = [-side, side].map(t => [Math.floor(cx - uz * t), Math.floor(cz + ux * t)]);
+          for (const [px, pz] of cols) { if (px < 0 || pz < 0 || px >= S || pz >= S) continue; const i = pz * S + px; if (y - top[i] < 4 || (roadSurf[i] === roadSurf[i] && roadMask[i] === 1) || railY[i] !== -999 || wl[i] !== -999) continue; for (let yy = top[i] + 1; yy < y; yy++) ops.add(px, yy, pz, B.polished_blackstone, 0); ok++; }
+          if (ok) for (let t = -side; t <= side; t += 0.5) { const px = Math.floor(cx - uz * t), pz = Math.floor(cz + ux * t); if (px >= 0 && pz >= 0 && px < S && pz < S && y - 1 > top[pz * S + px]) ops.add(px, y - 1, pz, B.polished_blackstone, 0); } }
+        for (const d of offs) { // rails
+          const pts2 = offsetLine(sm.filter((_, k) => k % 2 === 0).concat([sm[n - 1]]), d);
+          for (const [x, z, ew] of alongLine(pts2)) { const i = z * S + x; if (btmp[i] < 0) continue; const y = Math.round(hgt[btmp[i]]); if (y > top[i] || roadSurf[i] !== roadSurf[i]) { ops.add(x, y, z, B.polished_blackstone, 0); ops.add(x, y + 1, z, rail(ew), 0); } }
+        }
+      } else if (!br.steps) { // piers: road bridges 2x2 stone, walkways a slim post; kept off roads, rails and paths underneath
+        const step = br.ped ? 10 : 14;
+        for (let k = Math.floor(step / 2); k < n - 2; k += step) { const [cx, cz] = sm[k], x = Math.floor(cx), z = Math.floor(cz); if (x < 1 || z < 1 || x >= S - 1 || z >= S - 1) continue; const y = Math.floor(Math.round(hgt[k] * 2) / 2);
+          for (const [px, pz] of br.ped ? [[x, z]] : [[x, z], [x + 1, z], [x, z + 1], [x + 1, z + 1]]) { const i = pz * S + px; if (y - top[i] < 4 || (roadSurf[i] === roadSurf[i] && wl[i] === -999) || railY[i] !== -999) continue; for (let yy = top[i] + 1; yy < y; yy++) ops.add(px, yy, pz, br.ped ? B.wall : B.stone_bricks, 0); } }
       }
       for (const i of touched) btmp[i] = -1;
+    };
+    const rails = bridges.filter(b => b.rail), others = bridges.filter(b => !b.rail);
+    settleEnds(rails); for (const br of rails) stamp(br);
+    settleEnds(others); for (const br of others) stamp(br);
+    // elevated station platforms (railway=platform beside an elevated line): deck at track level, yellow edge, railing, canopy
+    let nPlat = 0;
+    for (const el of osm) {
+      const t = el.tags || {}; if (!(t.railway === 'platform' || (t.public_transport === 'platform' && (t.train === 'yes' || t.subway === 'yes' || t.light_rail === 'yes')))) continue;
+      if ((t.layer && +t.layer < 0) || (t.level && /^-/.test(t.level)) || (t.tunnel && t.tunnel !== 'no')) continue;
+      const rings = el.type === 'way' && el.geometry ? [el.geometry] : (el.members || []).filter(m => m.geometry && m.role !== 'inner').map(m => m.geometry); if (!rings.length) continue;
+      const pm = new Set();
+      for (const g of rings) { const pts = g.map(q => PB(q.lat, q.lon)); const closed = pts.length > 3 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 0.5;
+        if (closed) { let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (const [x, z] of pts) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); } x0 = Math.max(0, Math.floor(x0)); z0 = Math.max(0, Math.floor(z0)); const w = Math.min(S, Math.ceil(x1) + 1) - x0, hh = Math.min(S, Math.ceil(z1) + 1) - z0; if (w <= 0 || hh <= 0) continue; const m = new Uint8Array(w * hh); fillPolygon(m, w, hh, pts.map(([x, z]) => [x - x0, z - z0]), 1); for (let k = 0; k < w * hh; k++) if (m[k]) pm.add((z0 + ((k / w) | 0)) * S + x0 + (k % w)); }
+        else drawLineCb(pts, 3, i => pm.add(i)); }
+      if (!pm.size) continue; let cx = 0, cz = 0; for (const i of pm) { cx += i % S; cz += (i / S) | 0; } cx /= pm.size; cz /= pm.size;
+      const dY = nearDeck([cx, cz], 12); if (dY === -999) continue; const y = dY + 1; nPlat++;
+      const isP = i => pm.has(i) && railDeck[i] === -999;
+      for (const i of pm) {
+        if (railDeck[i] !== -999 || bldMask[i]) continue; const x = i % S, z = (i / S) | 0; if (y - top[i] < 3) continue;
+        const nb4 = [x > 0 ? i - 1 : -1, x < S - 1 ? i + 1 : -1, i - S, i + S].filter(j => j >= 0 && j < S * S);
+        const byTrack = nb4.some(j => railDeck[j] !== -999), outer = nb4.some(j => !isP(j) && railDeck[j] === -999), inner = nb4.every(j => isP(j) || railDeck[j] !== -999);
+        ops.add(x, y - 1, z, B.polished_blackstone, 0); ops.add(x, y, z, byTrack ? B.yellow_concrete : B.smooth_stone, 0);
+        for (let kk = 1; kk <= 3; kk++) ops.add(x, y + kk, z, outer && kk === 1 ? B.iron_bars : B.air, 0);
+        if (inner && !byTrack) { ops.add(x, y + 4, z, B.blackstone_slab, 0); if ((x * 7 + z * 3) % 11 === 0) for (let kk = 1; kk <= 3; kk++) ops.add(x, y + kk, z, B.polished_blackstone, 0); }
+        if (!roadMask[i]) roadMask[i] = 4;
+      }
     }
     // docks / piers over water
     const dock = new Uint8Array(S * S);
@@ -853,7 +960,7 @@ function generateWorld(input, opts, log) {
       if (closed) fillPolygon(dock, S, S, pts, 1); else drawLine(dock, S, S, pts, +w.tags.width || 2, 1);
     }
     for (let i = 0; i < S * S; i++) if (dock[i] && wl[i] !== -999) ops.add(i % S, wl[i] + 1, (i / S) | 0, B.spruce_slab, 0);
-    log(`Roads: ${roads.length} ways, ${bridges.length} bridges (${nOver} raised over roads or rails)${nRail ? `, ${nRail} rail lines` : ''}`);
+    log(`Roads: ${roads.length} ways, ${bridges.length} bridges (${nOver} raised over roads or rails)${nRail ? `, ${nRail} rail lines` : ''}${nPlat ? `, ${nPlat} elevated platforms` : ''}`);
   }
   // ---------- lidar points (optional): heights above bare ground, bucketed on an 8 m grid
   let lid = null, nLidar = 0;
@@ -903,7 +1010,9 @@ function generateWorld(input, opts, log) {
       if (!cands.length) { blds.push({ pts: ob.pts, cls: clsOf(bt), occ: bt, out: ['shed', 'garage', 'garages'].includes(bt), osm: ob.tags, src: 'osm' }); continue; }
       let big = 0, best = cands[0]; for (const i of cands) if (fArea[i] > big) { big = fArea[i]; best = i; }
       const tallTag = (parseFloat(ob.tags.height) || 0) > 30 || (parseInt(ob.tags['building:levels']) || 0) >= 8;
-      if (oa > 1.8 * big && tallTag) { const cl = blds[best].cls; for (const i of cands) blds[i].dead = true; blds.push({ pts: ob.pts, cls: cl === 'Residential' && bt !== 'yes' ? clsOf(bt) : cl, occ: blds[best].occ || bt, out: false, osm: ob.tags, src: 'osm' }); }
+      let sumA = 0; for (const i of cands) sumA += fArea[i];
+      // a tall OSM building, or one that FEMA only partly covers: use its full outline
+      if (oa > 1.8 * big && (tallTag || sumA < 0.6 * oa)) { const cl = blds[best].cls; for (const i of cands) blds[i].dead = true; blds.push({ pts: ob.pts, cls: cl === 'Residential' && bt !== 'yes' ? clsOf(bt) : cl, occ: blds[best].occ || bt, out: false, osm: ob.tags, src: 'osm' }); }
       else blds[best].osm = ob.tags;
     }
     for (let i = blds.length - 1; i >= 0; i--) if (blds[i].dead) blds.splice(i, 1);
@@ -911,6 +1020,24 @@ function generateWorld(input, opts, log) {
     const RES_WALL = [B.white_terracotta, B.light_gray_terracotta, B.smooth_sandstone, B.oak_planks, B.birch_planks, B.light_blue_terracotta, B.white_concrete, B.cyan_terracotta];
     const RES_ROOF = [B.deepslate_tiles, B.dark_oak_planks, B.gray_terracotta, B.black_concrete, B.brown_terracotta];
     const DT_WALL = [B.bricks, B.terracotta, B.stone_bricks, B.red_terracotta, B.brown_terracotta, B.smooth_sandstone];
+    // OSM building:colour / roof:colour / building:material -> nearest Minecraft block
+    const NAMED = { white: '#f0f0f0', black: '#111111', gray: '#808080', grey: '#808080', darkgray: '#555555', darkgrey: '#555555', lightgray: '#c8c8c8', lightgrey: '#c8c8c8', silver: '#c0c0c0',
+      red: '#a03030', darkred: '#702020', maroon: '#702020', brown: '#7a4a2a', tan: '#d2b48c', beige: '#e8dcc0', cream: '#f2ead0', ivory: '#f5f2e0', yellow: '#d8c040', gold: '#c8a040', orange: '#c87030',
+      blue: '#3a5a9a', lightblue: '#8ab0d8', navy: '#203050', green: '#3a7a40', darkgreen: '#20502a', teal: '#2a7a7a', cyan: '#40a0a8', pink: '#e0a0a8', purple: '#6a4a8a', sandybrown: '#d0a060', khaki: '#c8b880', salmon: '#d08070' };
+    const WALL_RGB = [[B.white_concrete, 207, 213, 214], [B.quartz_block, 236, 230, 223], [B.calcite, 223, 224, 220], [B.light_gray_concrete, 125, 125, 115], [B.smooth_stone, 158, 158, 158], [B.andesite, 136, 136, 136],
+      [B.gray_concrete, 54, 57, 61], [B.smooth_basalt, 72, 72, 78], [B.polished_blackstone, 53, 48, 56], [B.black_concrete, 8, 10, 15], [B.smooth_sandstone, 216, 203, 155], [B.white_terracotta, 209, 178, 161],
+      [B.light_gray_terracotta, 135, 106, 97], [B.terracotta, 152, 94, 67], [B.bricks, 150, 97, 83], [B.red_terracotta, 143, 61, 46], [B.brown_terracotta, 77, 51, 35], [B.red_concrete, 142, 32, 32],
+      [B.cyan_terracotta, 86, 91, 91], [B.light_blue_terracotta, 113, 108, 137], [B.cyan_concrete, 21, 119, 136], [B.stone_bricks, 122, 121, 122], [B.oak_planks, 162, 130, 78]];
+    const ROOF_RGB = [[B.gray_concrete, 54, 57, 61], [B.black_concrete, 8, 10, 15], [B.deepslate_tiles, 54, 54, 55], [B.light_gray_concrete, 125, 125, 115], [B.white_concrete, 207, 213, 214], [B.red_terracotta, 143, 61, 46], [B.brown_terracotta, 77, 51, 35], [B.cyan_terracotta, 86, 91, 91], [B.polished_andesite, 132, 134, 133]];
+    const rgbOf = v => { if (!v) return null; let t = String(v).trim().toLowerCase().replace(/[\s_-]/g, ''); if (NAMED[t]) t = NAMED[t]; let m = /^#?([0-9a-f]{6})$/.exec(t); if (m) return [0, 2, 4].map(k => parseInt(m[1].slice(k, k + 2), 16)); m = /^#?([0-9a-f]{3})$/.exec(t); if (m) return [0, 1, 2].map(k => parseInt(m[1][k] + m[1][k], 16)); return null; };
+    const nearest = (rgb, table) => { let best = null, bd = Infinity; for (const [blk, r, g, b] of table) { const d = (rgb[0] - r) ** 2 * 2 + (rgb[1] - g) ** 2 * 4 + (rgb[2] - b) ** 2 * 3; if (d < bd) { bd = d; best = blk; } } return best; };
+    const MAT = { brick: B.bricks, stone: B.stone_bricks, sandstone: B.smooth_sandstone, limestone: B.calcite, marble: B.quartz_block, granite: B.polished_andesite, concrete: B.light_gray_concrete, plaster: B.white_concrete, stucco: B.white_terracotta, wood: B.oak_planks, timber_framing: B.oak_planks, metal: B.light_gray_concrete, steel: B.light_gray_concrete, aluminium: B.light_gray_concrete, glass: null, mirror: null };
+    const lookOf = o => { // -> { wall, roof, glassy, glass } from OSM tags (any may be missing)
+      const out = {}; const mat = String(o['building:material'] || o['building:facade:material'] || '').toLowerCase().split(';')[0];
+      const c = rgbOf(o['building:colour'] || o['building:color']); if (c) out.wall = nearest(c, WALL_RGB);
+      if (mat in MAT) { if (MAT[mat]) out.wall = out.wall && mat !== 'brick' ? out.wall : MAT[mat]; else { out.glassy = true; if (c) { const lum = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11; out.glass = lum < 70 ? B.tinted_glass : c[2] > c[0] + 20 ? B.light_blue_stained_glass : B.glass; } } }
+      const rc = rgbOf(o['roof:colour'] || o['roof:color']); if (rc) out.roof = nearest(rc, ROOF_RGB);
+      return out; };
     // OSM 3D building parts (downtowns are often mapped with per-part heights: towers, setbacks, podiums)
     const parts = [];
     const metres = v => { if (v == null) return NaN; const t = String(v).trim(); const f = parseFloat(t); if (!isFinite(f)) return NaN; return /'|ft|feet/.test(t) ? f * 0.3048 : f; };
@@ -964,6 +1091,7 @@ function generateWorld(input, opts, log) {
       else if (cls === 'Agriculture') { wall = pick([B.red_terracotta, B.red_terracotta, B.white_terracotta, B.dark_oak_planks]); roof = pick([B.dark_oak_planks, B.deepslate_tiles]); story = area > 120 ? 5 : 3; cap = 5; }
       else if (['Education', 'Government', 'Assembly'].includes(cls)) { wall = B.bricks; roof = B.gray_concrete; flat = true; floors = 2; }
       else { wall = pick([B.light_gray_concrete, B.white_terracotta, B.oak_planks]); roof = B.gray_concrete; flat = area > 200; }
+      const look = lookOf(o); if (look.wall) wall = look.wall; if (look.roof) roof = look.roof;
       const lv = parseInt(o['building:levels']); if (lv > 0) floors = lv;
       const hgt = metres(o.height); if (hgt > 0 && !lv) floors = Math.max(1, Math.round(hgt / story));
       if (floors > 12) { story = 4; flat = true; if (hgt > 0) floors = Math.max(1, Math.round(hgt / story)); }
@@ -972,7 +1100,13 @@ function generateWorld(input, opts, log) {
       // per-column heights for tall or stepped buildings: OSM building parts first, then lidar on a 2 m grid
       const pl = { b, cells, m, w, h, x0, z0, base, story, floors, flat, cap, wall, roof, cls, hcol: null, hmax: 0 };
       const hc = columnHeights(pl, o);
-      if (hc) { pl.hcol = hc.hcol; pl.hmax = hc.hmax; pl.story = 4; pl.wall = pick([B.light_gray_concrete, B.gray_concrete, B.black_concrete, B.white_concrete, B.quartz_block, B.polished_blackstone, B.calcite, B.smooth_basalt], 2); pl.glass = pick([B.glass, B.light_blue_stained_glass, B.tinted_glass, B.glass], 3); pl.roof = B.gray_concrete; if (hc.lidar) nLidar++; return pl; }
+      if (hc) { pl.hcol = hc.hcol; pl.hmax = hc.hmax; pl.story = 4;
+        pl.wall = look.wall || pick([B.light_gray_concrete, B.gray_concrete, B.black_concrete, B.white_concrete, B.quartz_block, B.polished_blackstone, B.calcite, B.smooth_basalt, B.smooth_sandstone, B.light_gray_terracotta], 2);
+        pl.glass = look.glass || pick([B.glass, B.light_blue_stained_glass, B.tinted_glass, B.glass], 3);
+        pl.style = look.glassy ? 'curtain' : look.wall ? pick(['punched', 'punched', 'ribbon'], 4) : pick(['curtain', 'curtain', 'punched', 'ribbon', 'ribbon'], 4);
+        pl.pitch = pick([3, 4, 4, 5], 5); // window bay width
+        pl.baseMat = [B.polished_andesite, B.smooth_stone, B.polished_blackstone, B.stone_bricks, B.calcite, B.polished_deepslate].filter(m => m !== pl.wall)[sid % 5];
+        pl.roof = look.roof || B.gray_concrete; if (hc.lidar) nLidar++; return pl; }
       const lh = lidarHeights(m, w, h, x0, z0);
       if (lh && lh.length >= Math.max(6, area * 0.15)) {
         lh.sort((a, b) => a - b); const q = f => lh[Math.min(lh.length - 1, Math.floor(f * lh.length))];
@@ -1066,7 +1200,7 @@ function generateWorld(input, opts, log) {
       return { hcol: out, hmax, lidar: src === 'lidar' };
     }
     function renderTower(pl) { // curtain-wall tower: per-column height, glass between mullions, a floor every 4 blocks, setbacks with parapets
-      const { cells, m, w, h, x0, z0, base, hcol, wall, glass, roof } = pl, ST = 4;
+      const { cells, m, w, h, x0, z0, base, hcol, wall, glass, roof } = pl, ST = 4, style = pl.style || 'curtain', P = pl.pitch || 4, baseMat = pl.baseMat || wall;
       const Hat = (x, z) => x >= 0 && z >= 0 && x < w && z < h && m[z * w + x] ? hcol[z * w + x] : 0;
       const doorCand = [];
       for (const k of cells) {
@@ -1077,9 +1211,14 @@ function generateWorld(input, opts, log) {
         for (let y = 0; y < Hk; y++) {
           const Y = base + y; if (Y > 318) break;
           if (y >= low) { // exterior at this level
-            const ns = y >= lowNS, we = y >= lowWE, corner = ns && we, line = y % ST === 0;
-            const mull = corner || line || (ns ? X % 4 === 0 : Z % 4 === 0);
-            ops.add(X, Y, Z, mull ? wall : glass, 0);
+            const ns = y >= lowNS, we = y >= lowWE, corner = ns && we, line = y % ST === 0, u = ns ? X : Z, fy = y % ST;
+            let blk;
+            if (y < ST) blk = y === 0 || corner || u % 4 === 0 ? baseMat : B.glass; // storefront ground floor
+            else if (y === ST) blk = baseMat; // band above the storefronts
+            else if (style === 'punched') blk = corner || line || fy === 3 || u % P === 0 ? wall : glass;
+            else if (style === 'ribbon') blk = corner || fy === 0 || fy === 3 ? wall : glass;
+            else blk = corner || line || u % P === 0 ? wall : glass;
+            ops.add(X, Y, Z, blk, 0);
           } else if (y % ST === 0) ops.add(X, Y, Z, B.smooth_stone, 0);
         }
         const rY = base + Hk; if (rY <= 318) ops.add(X, rY, Z, roof, 0);
@@ -1116,6 +1255,31 @@ function generateWorld(input, opts, log) {
   function denseAround(c) { // commercial core detection: many commercial-ish buildings within 150 m
     if (!denseGrid) { denseGrid = new Map(); for (const f of (input.fema || [])) if (f.a.OCC_CLS === 'Commercial' && f.r && f.r[0]) { const [x, z] = PB(f.r[0][0][1], f.r[0][0][0]); const k = ((x / 150) | 0) + ',' + ((z / 150) | 0); denseGrid.set(k, (denseGrid.get(k) || 0) + 1); } }
     return (denseGrid.get(((c[0] / 150) | 0) + ',' + ((c[1] / 150) | 0)) || 0) >= 8;
+  }
+  // ---------- paving: plazas and squares anywhere; commercial/industrial land and leftover bare ground where buildings are dense.
+  // Keeps downtown blocks reading as a continuous street wall instead of lawns; parks and green spaces stay grass.
+  let nPaved = 0;
+  if (feat.buildings || feat.roads) {
+    const G8 = Math.ceil(S / 8), cnt = new Float32Array(G8 * G8);
+    for (let z = 0; z < S; z += 2) for (let x = 0; x < S; x += 2) if (bldMask[z * S + x]) cnt[(z >> 3) * G8 + (x >> 3)] += 4 / 64;
+    const dens = boxBlur(cnt, G8, G8, 4);
+    const pave = new Uint8Array(S * S); // 1 plaza, 2 urban land, 3 keep green
+    for (const el of osm) { const t = el.tags || {};
+      const v = (t.highway === 'pedestrian' && t.area === 'yes') || t.place === 'square' || t.amenity === 'marketplace' || t.area === 'yes' && t.highway === 'footway' ? 1
+        : ['commercial', 'retail', 'industrial', 'railway', 'construction'].includes(t.landuse) ? 2
+        : (['park', 'garden', 'pitch', 'playground', 'golf_course', 'nature_reserve', 'dog_park'].includes(t.leisure) || ['grass', 'meadow', 'cemetery', 'recreation_ground', 'village_green', 'allotments', 'farmland', 'orchard'].includes(t.landuse) || t.natural === 'grassland') ? 3 : 0;
+      if (!v) continue;
+      for (const ring of polysOf(el)) { const pts = ring.map(([a, b]) => PB(a, b)); let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (const [x, z] of pts) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+        x0 = Math.max(0, Math.floor(x0)); z0 = Math.max(0, Math.floor(z0)); const w = Math.min(S, Math.ceil(x1) + 1) - x0, h = Math.min(S, Math.ceil(z1) + 1) - z0; if (w <= 0 || h <= 0 || w * h > 4e6) continue;
+        const m = new Uint8Array(w * h); fillPolygon(m, w, h, pts.map(([x, z]) => [x - x0, z - z0]), 1);
+        for (let k = 0; k < w * h; k++) if (m[k]) { const i = (z0 + ((k / w) | 0)) * S + x0 + (k % w); if (v === 3 || !pave[i] || (pave[i] === 2 && v === 1)) pave[i] = pave[i] === 3 ? 3 : v; } }
+    }
+    for (let i = 0; i < S * S; i++) {
+      if (roadMask[i] || bldMask[i] || wl[i] !== -999 || pave[i] === 3) continue; const m0 = mat[i]; if (m0 !== B.grass_block && m0 !== B.dirt && m0 !== B.coarse_dirt) continue;
+      const x = i % S, z = (i / S) | 0, d = dens[(z >> 3) * G8 + (x >> 3)];
+      if (pave[i] === 1 || (pave[i] === 2 && d > 0.2) || d > 0.35) { mat[i] = pave[i] === 2 && d <= 0.35 ? B.polished_andesite : B.smooth_stone; nPaved++; }
+    }
+    if (nPaved) log(`Paved plazas and downtown lots: ${(nPaved / 1e4).toFixed(1)} ha`);
   }
   // ---------- trees
   let nT = 0;
@@ -1158,14 +1322,15 @@ function generateWorld(input, opts, log) {
       if (names.size < 2) continue; const [x, z] = k.split(',').map(Number);
       if (placed.some(([px, pz]) => Math.abs(px - x) < 20 && Math.abs(pz - z) < 20)) continue;
       const nm = [...names].sort().slice(0, 2); let done = false;
-      for (const r of [5, 6, 7, 8]) { for (const [dx, dz] of [[1, 1], [-1, 1], [1, -1], [-1, -1], [1, 0], [0, 1], [-1, 0], [0, -1]]) {
-        const sx = x + dx * r, sz = z + dz * r, i = sz * S + sx; if (sx < 0 || sz < 0 || sx >= S || sz >= S || roadMask[i] || bldMask[i] || wl[i] !== -999) continue;
+      for (const r of [5, 6, 7, 8, 9, 10, 11, 12]) { for (const [dx, dz] of [[1, 1], [-1, 1], [1, -1], [-1, -1], [1, 0], [0, 1], [-1, 0], [0, -1]]) {
+        const sx = x + dx * r, sz = z + dz * r, i = sz * S + sx; if (sx < 0 || sz < 0 || sx >= S || sz >= S || (roadMask[i] && roadMask[i] !== 3) || bldMask[i] || wl[i] !== -999) continue; // ground or sidewalk, never the roadway
         const rot = ((Math.round(Math.atan2(-(x - sx), (z - sz)) / (2 * Math.PI) * 16) % 16) + 16) % 16;
-        ops.add(sx, top[i] + 1, sz, sign(rot), 0);
+        const gy = top[i] + (roadSurf && roadSurf[i] - top[i] >= 0.5 ? 1 : 0); // on a half-slab sidewalk, stand on the slab
+        ops.add(sx, gy + 1, sz, B.oak_fence, 0); // post, so the sign sits at eye level
+        ops.add(sx, gy + 2, sz, sign(rot), 0);
         const msg = s => JSON.stringify({ text: s });
         const side = nb.comp({ messages: nb.list('string', [nb.str(msg('')), nb.str(msg(nm[0])), nb.str(msg(nm[1])), nb.str(msg(''))]), color: nb.str('black'), has_glowing_text: nb.byte(0) });
-        const sideB = nb.comp({ messages: nb.list('string', [nb.str(msg('')), nb.str(msg('')), nb.str(msg('')), nb.str(msg(''))]), color: nb.str('black'), has_glowing_text: nb.byte(0) });
-        ops.entity(sx, top[i] + 1, sz, { id: nb.str('minecraft:sign'), front_text: side, back_text: sideB, is_waxed: nb.byte(0) }, ['', nm[0], nm[1], '']);
+        ops.entity(sx, gy + 2, sz, { id: nb.str('minecraft:sign'), front_text: side, back_text: side, is_waxed: nb.byte(0) }, ['', nm[0], nm[1], '']);
         placed.push([x, z]); nS++; done = true; break; }
         if (done) break; }
     }
@@ -1374,6 +1539,8 @@ function bedrockOf(st) {
   if (n === 'oak_door') return ['wooden_door', { direction: ['i', DOOR_DIR[p.facing] || 0], door_hinge_bit: ['b', 0], open_bit: ['b', 0], upper_block_bit: ['b', p.half === 'upper' ? 1 : 0] }];
   if (n === 'oak_sign') return ['standing_sign', { ground_sign_direction: ['i', +p.rotation || 0] }];
   if (n === 'rail') return ['rail', { rail_direction: ['i', p.shape === 'east_west' ? 1 : 0] }];
+  if (n === 'oak_fence') return ['oak_fence', {}];
+  if (n === 'iron_bars') return ['iron_bars', {}];
   return [n, {}]; // concrete, terracotta, planks, glass, deepslate_tiles, polished_andesite, smooth_stone… share names
 }
 // little-endian NBT writer (Bedrock)
@@ -1424,7 +1591,7 @@ function bedrockSigns(ents) {
     w.u8(10); w.str(''); w.u8(8); w.str('id'); w.str('Sign');
     w.u8(3); w.str('x'); w.i32(e.x); w.u8(3); w.str('y'); w.i32(e.y); w.u8(3); w.str('z'); w.i32(e.z);
     w.u8(1); w.str('isMovable'); w.u8(0); w.u8(1); w.str('IsWaxed'); w.u8(0);
-    w.u8(10); w.str('FrontText'); side(text); w.u8(10); w.str('BackText'); side('\n\n\n\n'); w.u8(0);
+    w.u8(10); w.str('FrontText'); side(text); w.u8(10); w.str('BackText'); side(text); w.u8(0); // same text both sides: readable from either direction
   }
   return w.out();
 }
