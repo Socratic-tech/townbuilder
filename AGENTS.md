@@ -118,7 +118,7 @@ The sections run in this order. Search for the `// ---------- ` comments.
 11. **Lighthouses, trees** (templates; canopy-driven), **street signs** (on an oak fence post, with the name on **both** sides; may stand on sidewalks), **tour NPC** positions.
 12. **Water:**
     - **Starting level** (`opts.waterShift`, ±5 m in the UI, times the vertical scale; `opts.drain` still exists in core but has no UI). Applied **after** all features and before spawn: raising floods outward from every water body (bucket fill, highest level wins); lowering drops every level and dries cells whose bottom is above it. `meta.water` records it.
-    - **In-game drain switch** (`opts.dryTwin`, on by default in the UI): the writers emit a second copy of every chunk at `TWIN_OFFC = NC + 4` chunks east (`TWIN_OFF` blocks) with no lake or river water (`chunkSections(cx, cz, dry)`; sign block entities shifted). The behavior pack gets `water/toggle` (tag by position, slow falling, `tp ~±OFF`), `water/toggle_all`, `water/drain`, `water/fill`, and a "Water switch" NPC at spawn + 2 in both copies (`schedule on_area_loaded`). The pack is written when there's a tour **or** a twin. Java gets the twin chunks but no pack.
+    - **In-game drain switch** (`opts.dryTwin`, on by default in the UI): the writers emit a second copy of every chunk at `TWIN_OFFC = max(NC + 4, 3125)` chunks east (`TWIN_OFF` = 50,000 blocks, out of wandering range) with no lake or river water (`chunkSections(cx, cz, dry)`; sign block entities shifted). The behavior pack gets `water/toggle` (tag by position, slow falling, `tp ~±OFF`), `water/toggle_all`, `water/drain`, `water/fill`, and a "Water switch" NPC at spawn + 2 in both copies (`schedule on_area_loaded`). The pack is written when there's a tour **or** a twin. Java gets the twin chunks but no pack.
 13. **Spawn:** the teacher's pick (flag on the map), then next to tour stop 1, then the center; always on open dry ground. `spawnradius` is set to 0.
 14. **Writers:**
    - **Bedrock:** LevelDB written directly (no Chunker needed); see the format notes below.
@@ -148,6 +148,7 @@ Block states are written in **Java naming** (`st(name, props)`); `bedrockOf()` m
 - plus empty `digp`+x+z keys
 
 **Other files:**
+- Every chunk also gets `0x36` FinalizedState = 2 (done), so the game never decorates or regenerates our chunks. This matters because `level.dat` now uses `Generator` 1 (normal random land past the edge, seeded from the location; `opts.beyond: 'flat'` gives `Generator` 2).
 - `level.dat` is built from an embedded template, patched by `patchBedrockLevel` (spawn, name, `spawnradius` 0).
 - The tour behavior pack (`makeTourPack`) has NPC dialogue, `tick.json` setup and `tour/*` functions.
 

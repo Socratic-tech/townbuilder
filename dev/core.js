@@ -1198,9 +1198,9 @@ function generateWorld(input, opts, log) {
     const ents = ops.ents.get(cz * NC + cx) || [];
     return { arrs, ents: dry ? ents.map(e => Object.assign({}, e, { x: e.x + TWIN_OFF })) : ents };
   }
-  const TWIN = !!opts.dryTwin, TWIN_OFFC = NC + 4, TWIN_OFF = TWIN_OFFC * 16; // drained copy, 64 blocks east of the real town
-  if (TWIN) log(`Drained copy of the town added ${TWIN_OFF} blocks east (switch in the game with /function water/toggle)`);
-  const meta = { name, size: S, spawn, spawnFrom, water: waterNote, twin: TWIN ? { off: TWIN_OFF } : null, tour, greatLake: great ? great.name : null, refElev: ref, vscale: vs, seaY: SEA, counts: { buildings: nB, trees: nT, signs: nS, lidarHeights: nLidar }, area: { lat: area.lat, lon: area.lon, size: S, zone: area.zone, E0: area.E0, N1: area.N1 } };
+  const TWIN = !!opts.dryTwin, TWIN_OFFC = Math.max(NC + 4, 3125), TWIN_OFF = TWIN_OFFC * 16; // drained copy 50,000 blocks east: far past where anyone wanders
+  if (TWIN) log(`Drained copy of the town added ${TWIN_OFF.toLocaleString()} blocks east, out of reach (switch in the game with /function water/toggle)`);
+  const meta = { name, size: S, spawn, spawnFrom, water: waterNote, beyond: opts.beyond === 'flat' ? 'flat' : 'random', seed: Math.abs(Math.round(area.lat * 1e5) * 100003 + Math.round(area.lon * 1e5)) % 2147483647, twin: TWIN ? { off: TWIN_OFF } : null, tour, greatLake: great ? great.name : null, refElev: ref, vscale: vs, seaY: SEA, counts: { buildings: nB, trees: nT, signs: nS, lidarHeights: nLidar }, area: { lat: area.lat, lon: area.lon, size: S, zone: area.zone, E0: area.E0, N1: area.N1 } };
   log('Writing chunks…');
   if (opts.format === 'java') writeJava(); else writeBedrockWorld();
   // ---------- Bedrock (.mcworld contents): LevelDB written directly, same layout Chunker produces
@@ -1222,7 +1222,7 @@ function generateWorld(input, opts, log) {
       const { arrs, ents } = chunkSections(cx, cz, u.dry);
       const base = new Uint8Array(8); const dv = new DataView(base.buffer); dv.setInt32(0, u.gx, true); dv.setInt32(4, cz, true);
       const key = (tag, y) => { const k = new Uint8Array(y === undefined ? 9 : 10); k.set(base); k[8] = tag; if (y !== undefined) k[9] = y & 255; return k; };
-      const entries = [[key(0x2b), DATA3D], [key(0x2c), Uint8Array.of(0x28)], [key(0x31), bedrockSigns(ents)], [key(0x3d), Uint8Array.of(0)], [key(0x40), Uint8Array.of(0, 5)], [key(0x76), Uint8Array.of(7)]];
+      const entries = [[key(0x2b), DATA3D], [key(0x2c), Uint8Array.of(0x28)], [key(0x31), bedrockSigns(ents)], [key(0x36), FINALIZED], [key(0x3d), Uint8Array.of(0)], [key(0x40), Uint8Array.of(0, 5)], [key(0x76), Uint8Array.of(7)]];
       for (const [sy, a] of arrs) { const v = encodeSubchunk(sy, a); if (v) entries.push([key(0x2f, sy), v]); }
       entries.sort((p, q) => cmpBytes(p[0], q[0]));
       for (const [k, v] of entries) sst.add(k, v);
@@ -1387,6 +1387,7 @@ function bedrockSigns(ents) {
   }
   return w.out();
 }
+const FINALIZED = Uint8Array.of(2, 0, 0, 0); // FinalizedState = done: the game must not add features to our chunks
 // Data3D: zero heightmap (the game recalculates it) + 24 subchunks of "plains" biome, exactly as Chunker writes
 const DATA3D = (() => { const w = new LEBuf(); w.bytes(new Uint8Array(512)); for (let i = 0; i < 24; i++) { w.u8(3); w.bytes(new Uint8Array(512)); w.i32(1); w.i32(1); } return w.out(); })();
 function cmpBytes(a, b) { const n = Math.min(a.length, b.length); for (let i = 0; i < n; i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; }
@@ -1516,7 +1517,8 @@ function patchBedrockLevel(bytes, meta) {
   setLE(r, 'doweathercycle', 1, 0); setLE(r, 'dodaylightcycle', 1, 0); setLE(r, 'doMobSpawning', 1, 0); setLE(r, 'spawnMobs', 1, 0); setLE(r, 'mobgriefing', 1, 0); setLE(r, 'dofiretick', 1, 0);
   setLE(r, 'GameType', 3, 1);
   setLE(r, 'spawnradius', 3, 0); setLE(r, 'SpawnX', 3, meta.spawn[0]); setLE(r, 'SpawnY', 3, meta.spawn[1]); setLE(r, 'SpawnZ', 3, meta.spawn[2]);
-  setLE(r, 'Generator', 3, 2);
+  setLE(r, 'Generator', 3, meta.beyond === 'flat' ? 2 : 1); // 1 = normal random Minecraft land past the edge of the town; 2 = flat
+  setLE(r, 'RandomSeed', 4, meta.seed || 1);
   const layers = meta.greatLake
     ? { biome_id: 1, block_layers: [{ block_name: 'minecraft:bedrock', count: 1 }, { block_name: 'minecraft:sand', count: 103 }, { block_name: 'minecraft:water', count: 23 }], encoding_version: 6, structure_options: null, world_version: 'version.post_1_18' }
     : { biome_id: 1, block_layers: [{ block_name: 'minecraft:bedrock', count: 1 }, { block_name: 'minecraft:stone', count: 120 }, { block_name: 'minecraft:dirt', count: 5 }, { block_name: 'minecraft:grass_block', count: 1 }], encoding_version: 6, structure_options: null, world_version: 'version.post_1_18' };
