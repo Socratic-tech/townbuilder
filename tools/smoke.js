@@ -40,7 +40,7 @@ const osm = [
   way({ building: 'house' }, sq(80, 120, 6)),
 ];
 const logs = [];
-const opts = format => ({ name: 'Smoke Test', format, towers: 'fit', deflateRaw: b => zlib.deflateRawSync(b), zlib: b => zlib.deflateSync(b), gzip: b => zlib.gzipSync(b), features: { roads: true, buildings: true, trees: false, signs: true } });
+const opts = format => ({ name: "Smoke Test", format, towers: "fit", dryTwin: true, deflateRaw: b => zlib.deflateRawSync(b), zlib: b => zlib.deflateSync(b), gzip: b => zlib.gzipSync(b), features: { roads: true, buildings: true, trees: false, signs: true } });
 let fail = 0;
 for (const format of ['bedrock', 'java']) {
   const t0 = Date.now(); logs.length = 0;
