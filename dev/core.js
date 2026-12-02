@@ -1065,6 +1065,12 @@ function generateWorld(input, opts, log) {
       let floorY = 999; for (const k of cells) if (wl[((k / w | 0) + z0) * S + (k % w) + x0] === -999) floorY = Math.min(floorY, gOf(k));
       const struct = new Uint8Array(w * h); for (const k of cells) if (Hb(k) && absT(k) > rimY + 5) struct[k] = 1;
       for (let pass = 0; pass < 2; pass++) for (const k of cells) if (struct[k]) { const lx = k % w, lz = (k / w) | 0; let n = 0; for (const [a, b] of [[lx - 1, lz], [lx + 1, lz], [lx, lz - 1], [lx, lz + 1]]) if (inside(a, b) && struct[b * w + a]) n++; if (n < 2) struct[k] = 0; } // drop lidar specks
+      { // each press box / scoreboard gets one clean roof line (lidar tops are ragged)
+        const seen = new Uint8Array(w * h);
+        for (const k0 of cells) { if (!struct[k0] || seen[k0]) continue; const comp = [k0]; seen[k0] = 1;
+          for (let q = 0; q < comp.length; q++) { const k = comp[q], lx = k % w, lz = (k / w) | 0; for (const [a, b] of [[lx - 1, lz], [lx + 1, lz], [lx, lz - 1], [lx, lz + 1]]) { if (!inside(a, b)) continue; const j = b * w + a; if (struct[j] && !seen[j]) { seen[j] = 1; comp.push(j); } } }
+          const tops = comp.map(absT).sort((p, q) => p - q), T = tops[Math.floor(tops.length * 0.7)];
+          for (const k of comp) hb[k] = Math.max(1, T - gOf(k)); } }
       for (const k of cells) {
         const lx = k % w, lz = (k / w) | 0, X = lx + x0, Z = lz + z0, gi = Z * S + X; if (wl[gi] !== -999) continue;
         const H = Hb(k), g = top[gi];
