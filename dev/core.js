@@ -1004,22 +1004,24 @@ function generateWorld(input, opts, log) {
     // Hardly any slopes and a middle no higher than the rim: flat. Anything else (one-way slopes may be solar panels) is left to the defaults.
     function classifyRoof(pts, m, w, h, x0, z0) {
       const ring = pts.map(([x, z]) => [x - x0, z - z0]); if (ring.length > 3 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) ring.pop(); if (ring.length < 3) return null;
-      const g = new Float32Array(w * h).fill(NaN), gi0 = (z0 + (h >> 1)) * S + x0 + (w >> 1), tRef = top[gi0];
+      // roof points in the footprint (raw, so sparse surveys still read), with the terrain's slope under the outline added back
+      const gi0 = (z0 + (h >> 1)) * S + x0 + (w >> 1), tRef = top[gi0], bk = new Array(w * h), g = new Float32Array(w * h).fill(NaN);
       for (let cz = z0 >> 3; cz <= (z0 + h) >> 3; cz++) for (let cx = x0 >> 3; cx <= (x0 + w) >> 3; cx++) {
         if (cx < 0 || cz < 0 || cx >= lid.C8 || cz >= lid.C8) continue; const c = cz * lid.C8 + cx;
-        for (let k = lid.start[c]; k < lid.start[c + 1]; k++) { const i = lid.idx[k], lx = (lid.L.x[i] | 0) - x0, lz = (lid.L.z[i] | 0) - z0; if (lx < 0 || lz < 0 || lx >= w || lz >= h || !m[lz * w + lx] || lid.h[i] <= 1.5) continue;
-          const v = lid.h[i] + top[(lz + z0) * S + lx + x0] - tRef, j = lz * w + lx; if (!(g[j] >= v)) g[j] = v; } }
+        for (let k = lid.start[c]; k < lid.start[c + 1]; k++) { const i = lid.idx[k], px = lid.L.x[i] - x0, pz = lid.L.z[i] - z0, lx = px | 0, lz = pz | 0; if (lx < 0 || lz < 0 || lx >= w || lz >= h || !m[lz * w + lx] || lid.h[i] <= 1.5) continue;
+          const v = lid.h[i] + top[(lz + z0) * S + lx + x0] - tRef, j = lz * w + lx; (bk[j] || (bk[j] = [])).push(px, pz, v); if (!(g[j] >= v)) g[j] = v; } }
       const walls = []; for (let i = 0; i < ring.length; i++) { const a = ring[i], b2 = ring[(i + 1) % ring.length], dx = b2[0] - a[0], dz = b2[1] - a[1], len = Math.hypot(dx, dz); if (len < 1e-9) continue;
         const dir = [dx / len, dz / len], mid = [a[0] + dx / 2, a[1] + dz / 2], pr = Math.min(0.3, len / 4); let n = [dir[1], -dir[0]];
         const mi = Math.floor(mid[1] + n[1] * pr) * w + Math.floor(mid[0] + n[0] * pr); if (mid[0] + n[0] * pr >= 0 && mid[1] + n[1] * pr >= 0 && mid[0] + n[0] * pr < w && mid[1] + n[1] * pr < h && m[mi]) n = [-n[0], -n[1]];
         walls.push({ a, dir, len, out: n }); }
       const nearest = (x, z) => { let best = null; walls.forEach((W, i) => { const t = Math.max(0, Math.min(1, ((x - W.a[0]) * W.dir[0] + (z - W.a[1]) * W.dir[1]) / W.len)), qx = W.a[0] + W.dir[0] * W.len * t, qz = W.a[1] + W.dir[1] * W.len * t, d = Math.hypot(x - qx, z - qz); if (!best || d < best[2]) best = [i, t, d]; }); return best; };
       let cellsN = 0; const slopes = [], rim = [], mid = [], all = [];
-      for (let lz = 0; lz < h; lz++) for (let lx = 0; lx < w; lx++) { const j = lz * w + lx; if (!m[j] || g[j] !== g[j]) continue;
-        const nw = nearest(lx + 0.5, lz + 0.5); all.push(g[j]); if (nw) { if (nw[2] <= 1.5) rim.push(g[j]); else if (nw[2] >= 3) mid.push(g[j]); }
-        let n = 0, su = 0, sw = 0, suu = 0, sww = 0, suw = 0, sv = 0, suv = 0, swv = 0; const P = [];
-        for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) { const xx = lx + ox, zz = lz + oz; if (xx < 0 || zz < 0 || xx >= w || zz >= h) continue; const v = g[zz * w + xx]; if (v !== v) continue; P.push([ox, oz, v]); n++; su += ox; sw += oz; suu += ox * ox; sww += oz * oz; suw += ox * oz; sv += v; suv += ox * v; swv += oz * v; }
-        if (n < 6) continue; cellsN++;
+      for (let lz = 0; lz < h; lz++) for (let lx = 0; lx < w; lx++) { const j = lz * w + lx; if (!m[j]) continue;
+        const nw = nearest(lx + 0.5, lz + 0.5); if (g[j] === g[j]) { all.push(g[j]); if (nw) { if (nw[2] <= 1.5) rim.push(g[j]); else if (nw[2] >= 3) mid.push(g[j]); } }
+        let n = 0, su = 0, sw = 0, suu = 0, sww = 0, suw = 0, sv = 0, suv = 0, swv = 0, nb = 0; const P = [];
+        for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) { const xx = lx + ox, zz = lz + oz; if (xx < 0 || zz < 0 || xx >= w || zz >= h) continue; const q = bk[zz * w + xx]; if (!q) continue; nb++;
+          for (let t = 0; t < q.length; t += 3) { const u = q[t] - lx - 0.5, ww = q[t + 1] - lz - 0.5, v = q[t + 2]; P.push([u, ww, v]); n++; su += u; sw += ww; suu += u * u; sww += ww * ww; suw += u * ww; sv += v; suv += u * v; swv += ww * v; } }
+        if (n < 6 || nb < 4) continue; cellsN++;
         const M = [[n, su, sw], [su, suu, suw], [sw, suw, sww]], R = [sv, suv, swv], det3 = q => q[0][0] * (q[1][1] * q[2][2] - q[1][2] * q[2][1]) - q[0][1] * (q[1][0] * q[2][2] - q[1][2] * q[2][0]) + q[0][2] * (q[1][0] * q[2][1] - q[1][1] * q[2][0]);
         const D = det3(M); if (Math.abs(D) < 1e-9) continue; const sol = col => det3(M.map((row, r) => row.map((v, c2) => c2 === col ? R[r] : v))) / D, A = sol(0), bx = sol(1), bz = sol(2);
         let mse = 0; for (const [u, v2, z] of P) mse += (z - (A + bx * u + bz * v2)) ** 2; if (Math.sqrt(mse / n) > 0.3) continue;

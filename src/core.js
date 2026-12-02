@@ -134,7 +134,8 @@ B.oak_fence = st('oak_fence', { north: 'false', south: 'false', east: 'false', w
   'stone_bricks', 'spruce_planks', 'glass', 'oak_planks', 'birch_planks', 'white_terracotta', 'light_gray_terracotta', 'smooth_sandstone', 'bricks',
   'terracotta', 'brown_terracotta', 'quartz_block', 'light_gray_concrete', 'white_concrete', 'red_terracotta', 'deepslate_tiles', 'dark_oak_planks',
   'gray_terracotta', 'black_concrete', 'red_concrete', 'cyan_terracotta', 'light_blue_terracotta', 'sandstone', 'clay', 'coarse_dirt', 'polished_deepslate',
-  'tinted_glass', 'light_blue_stained_glass', 'polished_blackstone', 'calcite', 'iron_block', 'cyan_concrete', 'smooth_basalt', 'andesite', 'green_terracotta', 'lime_concrete', 'orange_concrete', 'blue_concrete'].forEach(n => B[n] = st(n));
+  'tinted_glass', 'light_blue_stained_glass', 'polished_blackstone', 'calcite', 'iron_block', 'cyan_concrete', 'smooth_basalt', 'andesite', 'green_terracotta', 'lime_concrete', 'orange_concrete', 'blue_concrete',
+  'polished_granite', 'cobbled_deepslate'].forEach(n => B[n] = st(n));
 B.grass_block = st('grass_block', { snowy: 'false' });
 B.water = st('water', { level: '0' });
 B.spruce_slab = st('spruce_slab', { type: 'bottom', waterlogged: 'false' });
@@ -146,6 +147,17 @@ B.wall = st('stone_brick_wall', { east: 'none', north: 'none', south: 'none', up
 for (const w of ['oak', 'birch', 'spruce']) { B[w + '_log'] = st(w + '_log', { axis: 'y' }); B[w + '_leaves'] = st(w + '_leaves', { distance: '1', persistent: 'true', waterlogged: 'false' }); }
 const FACES = ['north', 'south', 'west', 'east'];
 function door(face, half) { return st('oak_door', { facing: FACES[face], half, hinge: 'left', open: 'false', powered: 'false' }); }
+function stairs(base, face, top) { return st(base + '_stairs', { facing: FACES[face], half: top ? 'top' : 'bottom', shape: 'straight', waterlogged: 'false' }); }
+// pitched roofs need a block with stairs; roof colors without one swap to the nearest that has (idea from Arnis's roof_friendly_block)
+const PITCHED = { deepslate_tiles: ['deepslate_tiles', 'deepslate_tile'], dark_oak_planks: ['dark_oak_planks', 'dark_oak'], bricks: ['bricks', 'brick'], stone_bricks: ['stone_bricks', 'stone_brick'],
+  quartz_block: ['quartz_block', 'quartz'], polished_blackstone: ['polished_blackstone', 'polished_blackstone'], spruce_planks: ['spruce_planks', 'spruce'], oak_planks: ['oak_planks', 'oak'],
+  polished_andesite: ['polished_andesite', 'polished_andesite'], smooth_sandstone: ['smooth_sandstone', 'smooth_sandstone'], polished_deepslate: ['polished_deepslate', 'polished_deepslate'],
+  polished_granite: ['polished_granite', 'polished_granite'], cobbled_deepslate: ['cobbled_deepslate', 'cobbled_deepslate'],
+  black_concrete: ['polished_blackstone', 'polished_blackstone'], gray_concrete: ['deepslate_tiles', 'deepslate_tile'], gray_terracotta: ['deepslate_tiles', 'deepslate_tile'],
+  light_gray_concrete: ['polished_andesite', 'polished_andesite'], smooth_stone: ['polished_andesite', 'polished_andesite'], white_concrete: ['quartz_block', 'quartz'], calcite: ['quartz_block', 'quartz'],
+  brown_terracotta: ['spruce_planks', 'spruce'], terracotta: ['polished_granite', 'polished_granite'], red_terracotta: ['bricks', 'brick'], red_concrete: ['bricks', 'brick'],
+  cyan_terracotta: ['cobbled_deepslate', 'cobbled_deepslate'] };
+function pitchedRoof(blk) { const e = PITCHED[STATES[blk].name.slice(10)]; return e ? { solid: st(e[0]), stair: e[1] } : { solid: blk, stair: null }; }
 function rail(ew) { return st('rail', { shape: ew ? 'east_west' : 'north_south', waterlogged: 'false' }); }
 function sign(rot) { return st('oak_sign', { rotation: String(rot), waterlogged: 'false' }); }
 const IS_AIRLIKE = s => s === B.air;
@@ -867,6 +879,11 @@ function generateWorld(input, opts, log) {
       return out; };
     // OSM 3D building parts (downtowns are often mapped with per-part heights: towers, setbacks, podiums)
     const parts = [];
+    const ROOF_SHAPES = { gabled: 'gabled', gable: 'gabled', pitched: 'gabled', saltbox: 'gabled', double_saltbox: 'gabled', quadruple_saltbox: 'gabled', gabled_row: 'gabled',
+      hipped: 'hipped', hip: 'hipped', side_hipped: 'hipped', pyramidal: 'pyramidal', pyramid: 'pyramidal', 'half-hipped': 'halfhipped', half_hipped: 'halfhipped', 'side_half-hipped': 'halfhipped',
+      round: 'round', barrel: 'round', vault: 'round', vaulted: 'round', mansard: 'mansard', gambrel: 'gambrel', skillion: 'skillion', shed: 'skillion', lean_to: 'skillion', monopitch: 'skillion',
+      dome: 'dome', spherical: 'dome', cone: 'cone', conical: 'cone', circular: 'cone', spire: 'cone', onion: 'onion', flat: 'flat' };
+    let nRoofLidar = 0;
     const metres = v => { if (v == null) return NaN; const t = String(v).trim(); const f = parseFloat(t); if (!isFinite(f)) return NaN; return /'|ft|feet/.test(t) ? f * 0.3048 : f; };
     for (const el of osm) {
       const t = el.tags || {}; if (!t['building:part'] || t['building:part'] === 'no') continue;
@@ -891,6 +908,8 @@ function generateWorld(input, opts, log) {
     let nStands = 0;
     for (const pl of plans) { if (pl.stands) { renderStands(pl); nStands++; } else if (pl.hcol) renderTower(pl); else renderSimple(pl); nB++; }
     if (nStands) log(`Open-air stadiums and grandstands: ${nStands}`);
+    { const rc = {}; for (const pl of plans) if (!pl.stands && !pl.hcol) { const k = pl.flat ? 'flat' : pl.shape || 'hipped'; rc[k] = (rc[k] || 0) + 1; }
+      log(`Roofs: ${Object.entries(rc).sort((a, b) => b[1] - a[1]).map(([k, n]) => n + ' ' + k).join(', ')}${nRoofLidar ? ` (${nRoofLidar} shapes read from lidar)` : ''}`); }
     for (const L of lighthouses) buildLighthouse(L);
     log(`Buildings: ${nB}${lighthouses.length ? ' + ' + lighthouses.length + ' lighthouse(s)' : ''}${lid ? ` (${nLidar} with lidar-measured heights)` : ''}`);
     function planOne(b) {
@@ -964,16 +983,106 @@ function generateWorld(input, opts, log) {
           nLidar++;
         }
       }
-      Object.assign(pl, { story, floors, flat, cap, hmax: story * floors }); return pl;
+      // roof shape: OSM roof:shape, else what the lidar saw, else a gable on houses and barns (ideas from Arnis, github.com/louis-e/arnis, Apache 2.0)
+      let shape = ROOF_SHAPES[String(o['roof:shape'] || '').trim().toLowerCase()] || null, ridgeX = null, rp = NaN;
+      if (!shape && lid && area >= 30 && area <= 40000) { const rr = classifyRoof(b.pts, m, w, h, x0, z0); if (rr) { shape = rr.shape; ridgeX = rr.ridgeX; nRoofLidar++; } }
+      if (shape === 'flat') flat = true;
+      else if (shape) { if (flat) { flat = false; cap = Math.max(cap, 3); } }
+      else if (!flat) shape = cls === 'Residential' || cls === 'Agriculture' ? 'gabled' : 'hipped';
+      const rH = metres(o['roof:height']) || (parseFloat(o['roof:levels']) > 0 ? parseFloat(o['roof:levels']) * 3 : NaN);
+      if (rH > 0 && !flat) { cap = Math.max(1, Math.min(30, Math.round(rH))); if (hgt > 0 && !lv) floors = Math.max(1, Math.round((hgt - rH) / story)); }
+      const ang = parseFloat(o['roof:angle']); if (ang > 5 && ang < 75) rp = Math.tan(ang * Math.PI / 180);
+      const dirT = o['roof:direction'], ori = String(o['roof:orientation'] || '');
+      if (dirT != null) { const COMP = { N: 0, NNE: 22.5, NE: 45, ENE: 67.5, E: 90, ESE: 112.5, SE: 135, SSE: 157.5, S: 180, SSW: 202.5, SW: 225, WSW: 247.5, W: 270, WNW: 292.5, NW: 315, NNW: 337.5 };
+        const deg = isFinite(parseFloat(dirT)) ? parseFloat(dirT) : COMP[String(dirT).trim().toUpperCase()]; if (deg != null) { const a = deg * Math.PI / 180; ridgeX = Math.abs(Math.cos(a)) >= Math.abs(Math.sin(a)); pl.fall = [Math.sin(a), -Math.cos(a)]; } }
+      if (ridgeX == null) { let sx = 0, sz = 0, mx = 0, mz = 0; for (const k of cells) { mx += k % w; mz += (k / w) | 0; } mx /= area; mz /= area; for (const k of cells) { sx += (k % w - mx) ** 2; sz += (((k / w) | 0) - mz) ** 2; }
+        ridgeX = sx >= sz; if (ori === 'across') ridgeX = !ridgeX; }
+      Object.assign(pl, { story, floors, flat, cap, hmax: story * floors, shape, ridgeX, rp }); return pl;
+    }
+    // A roof the lidar saw (port of Arnis's survey/roofs.rs): fit a plane at every roof cell; where clean and pitched the cell slopes one way.
+    // Slopes falling toward every wall: hipped; some walls with slopes running along them (gables) and the rest falling toward them: gabled.
+    // Hardly any slopes and a middle no higher than the rim: flat. Anything else (one-way slopes may be solar panels) is left to the defaults.
+    function classifyRoof(pts, m, w, h, x0, z0) {
+      const ring = pts.map(([x, z]) => [x - x0, z - z0]); if (ring.length > 3 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) ring.pop(); if (ring.length < 3) return null;
+      // roof points in the footprint (raw, so sparse surveys still read), with the terrain's slope under the outline added back
+      const gi0 = (z0 + (h >> 1)) * S + x0 + (w >> 1), tRef = top[gi0], bk = new Array(w * h), g = new Float32Array(w * h).fill(NaN);
+      for (let cz = z0 >> 3; cz <= (z0 + h) >> 3; cz++) for (let cx = x0 >> 3; cx <= (x0 + w) >> 3; cx++) {
+        if (cx < 0 || cz < 0 || cx >= lid.C8 || cz >= lid.C8) continue; const c = cz * lid.C8 + cx;
+        for (let k = lid.start[c]; k < lid.start[c + 1]; k++) { const i = lid.idx[k], px = lid.L.x[i] - x0, pz = lid.L.z[i] - z0, lx = px | 0, lz = pz | 0; if (lx < 0 || lz < 0 || lx >= w || lz >= h || !m[lz * w + lx] || lid.h[i] <= 1.5) continue;
+          const v = lid.h[i] + top[(lz + z0) * S + lx + x0] - tRef, j = lz * w + lx; (bk[j] || (bk[j] = [])).push(px, pz, v); if (!(g[j] >= v)) g[j] = v; } }
+      const walls = []; for (let i = 0; i < ring.length; i++) { const a = ring[i], b2 = ring[(i + 1) % ring.length], dx = b2[0] - a[0], dz = b2[1] - a[1], len = Math.hypot(dx, dz); if (len < 1e-9) continue;
+        const dir = [dx / len, dz / len], mid = [a[0] + dx / 2, a[1] + dz / 2], pr = Math.min(0.3, len / 4); let n = [dir[1], -dir[0]];
+        const mi = Math.floor(mid[1] + n[1] * pr) * w + Math.floor(mid[0] + n[0] * pr); if (mid[0] + n[0] * pr >= 0 && mid[1] + n[1] * pr >= 0 && mid[0] + n[0] * pr < w && mid[1] + n[1] * pr < h && m[mi]) n = [-n[0], -n[1]];
+        walls.push({ a, dir, len, out: n }); }
+      const nearest = (x, z) => { let best = null; walls.forEach((W, i) => { const t = Math.max(0, Math.min(1, ((x - W.a[0]) * W.dir[0] + (z - W.a[1]) * W.dir[1]) / W.len)), qx = W.a[0] + W.dir[0] * W.len * t, qz = W.a[1] + W.dir[1] * W.len * t, d = Math.hypot(x - qx, z - qz); if (!best || d < best[2]) best = [i, t, d]; }); return best; };
+      let cellsN = 0; const slopes = [], rim = [], mid = [], all = [];
+      for (let lz = 0; lz < h; lz++) for (let lx = 0; lx < w; lx++) { const j = lz * w + lx; if (!m[j]) continue;
+        const nw = nearest(lx + 0.5, lz + 0.5); if (g[j] === g[j]) { all.push(g[j]); if (nw) { if (nw[2] <= 1.5) rim.push(g[j]); else if (nw[2] >= 3) mid.push(g[j]); } }
+        let n = 0, su = 0, sw = 0, suu = 0, sww = 0, suw = 0, sv = 0, suv = 0, swv = 0, nb = 0; const P = [];
+        for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) { const xx = lx + ox, zz = lz + oz; if (xx < 0 || zz < 0 || xx >= w || zz >= h) continue; const q = bk[zz * w + xx]; if (!q) continue; nb++;
+          for (let t = 0; t < q.length; t += 3) { const u = q[t] - lx - 0.5, ww = q[t + 1] - lz - 0.5, v = q[t + 2]; P.push([u, ww, v]); n++; su += u; sw += ww; suu += u * u; sww += ww * ww; suw += u * ww; sv += v; suv += u * v; swv += ww * v; } }
+        if (n < 6 || nb < 4) continue; cellsN++;
+        const M = [[n, su, sw], [su, suu, suw], [sw, suw, sww]], R = [sv, suv, swv], det3 = q => q[0][0] * (q[1][1] * q[2][2] - q[1][2] * q[2][1]) - q[0][1] * (q[1][0] * q[2][2] - q[1][2] * q[2][0]) + q[0][2] * (q[1][0] * q[2][1] - q[1][1] * q[2][0]);
+        const D = det3(M); if (Math.abs(D) < 1e-9) continue; const sol = col => det3(M.map((row, r) => row.map((v, c2) => c2 === col ? R[r] : v))) / D, A = sol(0), bx = sol(1), bz = sol(2);
+        let mse = 0; for (const [u, v2, z] of P) mse += (z - (A + bx * u + bz * v2)) ** 2; if (Math.sqrt(mse / n) > 0.3) continue;
+        const pitch = Math.hypot(bx, bz); if (pitch < 0.25 || pitch > 1.8 || !nw) continue;
+        slopes.push({ f: [-bx / pitch, -bz / pitch], wall: nw[0], along: nw[1], off: nw[2] }); }
+      if (cellsN < 10) return null;
+      const med = v => { v.sort((p, q) => p - q); return v[v.length >> 1]; };
+      let levelled; if (rim.length && mid.length) levelled = med(mid) - med(rim) <= 0.5; else { all.sort((p, q) => p - q); levelled = all.length ? all[Math.round((all.length - 1) * 0.9)] - all[Math.round((all.length - 1) * 0.1)] <= 1.5 : true; }
+      const sloping = slopes.length / cellsN;
+      if (sloping < 0.15) return levelled ? { shape: 'flat', ridgeX: null } : null;
+      if (sloping < 0.35 || slopes.length < 12) return null;
+      const N = slopes.length; let mx = 0, mz = 0; for (const sl of slopes) { mx += sl.f[0]; mz += sl.f[1]; } if (Math.hypot(mx / N, mz / N) >= 0.8) return null;
+      const cs = Math.cos(35 * Math.PI / 180), sn = Math.sin(35 * Math.PI / 180), tow = sl => sl.f[0] * walls[sl.wall].out[0] + sl.f[1] * walls[sl.wall].out[1];
+      if (slopes.filter(sl => tow(sl) <= -cs).length / N > 0.15) return null;
+      const bands = walls.map(() => [0, 0, 0]);
+      for (const sl of slopes) if (sl.off <= 2 && sl.along >= 0.25 && sl.along <= 0.75) { const t = tow(sl), bd = bands[sl.wall]; bd[0]++; if (t >= cs) bd[1]++; else if (Math.abs(t) <= sn) bd[2]++; }
+      let longM = 0, readM = 0, eavesM = 0, gablesM = 0;
+      walls.forEach((W, i) => { if (W.len < 3) return; longM += W.len; const [n, to, al] = bands[i]; if (n < 3) return; readM += W.len; if (to >= 0.6 * n) eavesM += W.len; else if (al >= 0.6 * n) gablesM += W.len; });
+      if (readM > 0 && readM >= 0.85 * longM && gablesM === 0 && eavesM >= 0.8 * readM) return { shape: 'hipped', ridgeX: null };
+      if (gablesM > 0 && eavesM > 0) { let c2 = 0, s2 = 0; for (const sl of slopes) { const a = 2 * Math.atan2(sl.f[1], sl.f[0]); c2 += Math.cos(a); s2 += Math.sin(a); }
+        const ax = 0.5 * Math.atan2(s2, c2); return { shape: 'gabled', ridgeX: Math.hypot(c2 / N, s2 / N) >= 0.6 ? Math.abs(Math.sin(ax)) >= Math.abs(Math.cos(ax)) : null }; } // slopes falling along z: the ridge runs along x
+      return null;
+    }
+    // Per-cell roof rise in blocks, stair facing and gable-end walls for a pitched roof.
+    function roofPlan(pl) {
+      const { cells, m, w, h, cap } = pl, shape = pl.shape || 'hipped', inside = (x, z) => x >= 0 && z >= 0 && x < w && z < h && m[z * w + x];
+      const run = (dx, dz) => { const r = new Int16Array(w * h); const xs = dx > 0 ? [w - 1, -1, -1] : [0, w, 1], zs = dz > 0 ? [h - 1, -1, -1] : [0, h, 1];
+        for (let z = zs[0]; z !== zs[1]; z += zs[2]) for (let x = xs[0]; x !== xs[1]; x += xs[2]) { const k = z * w + x; if (!m[k]) continue; r[k] = inside(x + dx, z + dz) ? r[(z + dz) * w + x + dx] + 1 : 0; } return r; };
+      const dN = run(0, -1), dS = run(0, 1), dW = run(-1, 0), dE = run(1, 0), RX = pl.ridgeX !== false;
+      const across = k => RX ? Math.min(dN[k], dS[k]) : Math.min(dW[k], dE[k]), along = k => RX ? Math.min(dW[k], dE[k]) : Math.min(dN[k], dS[k]);
+      const raw = new Float32Array(w * h); let mxA = 0, mx4 = 0, cx = 0, cz = 0; for (const k of cells) { mxA = Math.max(mxA, across(k)); mx4 = Math.max(mx4, Math.min(dN[k], dS[k], dW[k], dE[k])); cx += k % w; cz += (k / w) | 0; }
+      cx /= cells.length; cz /= cells.length; let R = 0; for (const k of cells) R = Math.max(R, Math.hypot(k % w - cx, ((k / w) | 0) - cz)); R += 0.5;
+      const P = span => pl.rp > 0 ? pl.rp : Math.max(0.5, Math.min(1, cap / Math.max(1, span))); // at most one block up per block, so the stairs stay continuous
+      const gableLike = ['gabled', 'gambrel', 'round', 'halfhipped', 'skillion'].includes(shape); // walls fill the triangle (or slope) at the ends
+      for (const k of cells) { const a = across(k), d4 = Math.min(dN[k], dS[k], dW[k], dE[k]), r = Math.hypot(k % w - cx, ((k / w) | 0) - cz) / R; let v;
+        if (shape === 'gabled') v = P(mxA) * a;
+        else if (shape === 'halfhipped') v = Math.min(P(mxA) * a, P(mxA) * (along(k) + mxA * 0.5));
+        else if (shape === 'gambrel') { const t = mxA * 0.45, pp = cap / Math.max(1, 1.7 * t + 0.45 * (mxA - t)); v = pp * (a <= t ? 1.7 * a : 1.7 * t + 0.45 * (a - t)); }
+        else if (shape === 'round') v = (pl.rp > 0 ? pl.rp * mxA : Math.max(cap, mxA * 0.6)) * Math.sqrt(Math.max(0, 1 - (1 - a / Math.max(1, mxA)) ** 2));
+        else if (shape === 'skillion') { const f = pl.fall || (RX ? [0, 1] : [1, 0]), low = Math.abs(f[0]) > Math.abs(f[1]) ? (f[0] > 0 ? dE[k] : dW[k]) : (f[1] > 0 ? dS[k] : dN[k]); v = Math.min(cap, Math.max(1, cap) * low / Math.max(1, Math.abs(f[0]) > Math.abs(f[1]) ? dE[k] + dW[k] : dS[k] + dN[k])); }
+        else if (shape === 'mansard') v = Math.min(cap, 1.6 * d4);
+        else if (shape === 'dome') v = (pl.rp > 0 ? cap : Math.max(cap, R * 0.9)) * Math.sqrt(Math.max(0, 1 - r * r));
+        else if (shape === 'onion') v = Math.max(cap, R) * 1.2 * Math.sqrt(Math.max(0, 1 - r * r)) * (r < 0.85 ? 1 : 0.6) + (r < 0.12 ? R * 0.6 : 0);
+        else if (shape === 'cone') v = (pl.rp > 0 ? pl.rp * R : Math.max(cap, R * 1.5)) * (1 - r);
+        else v = P(mx4) * d4; // hipped, pyramidal
+        raw[k] = v; }
+      const rise = new Int16Array(w * h).fill(-1); for (const k of cells) rise[k] = Math.max(0, Math.round(raw[k]));
+      const face = new Int8Array(w * h).fill(-1), gable = new Uint8Array(w * h), at = (x, z) => inside(x, z) ? rise[z * w + x] : -1;
+      const round = ['dome', 'onion', 'cone'].includes(shape);
+      for (const k of cells) { const x = k % w, z = (k / w) | 0, r0 = rise[k], nb = [at(x, z - 1), at(x, z + 1), at(x - 1, z), at(x + 1, z)]; // N S W E
+        if (gableLike && rise[k] > 0 && (RX ? (!inside(x - 1, z) || !inside(x + 1, z)) : (!inside(x, z - 1) || !inside(x, z + 1)))) gable[k] = 1;
+        if (round) continue;
+        let lo = -1, lv = 99; for (let q = 0; q < 4; q++) { if (gable[k] && (RX ? q >= 2 : q < 2)) continue; if (nb[q] < r0 && nb[q] < lv) { lv = nb[q]; lo = q; } }
+        if (lo >= 0 && nb[lo ^ 1] >= r0) face[k] = lo ^ 1; } // stairs face up the slope, away from the lower side
+      return { rise, face, gable };
     }
     function renderSimple(pl) {
       const { cells, m, w, h, x0, z0, base, story, floors, flat, cap, wall, roof } = pl, topY = base + story * floors;
       const inside = (x, z) => x >= 0 && z >= 0 && x < w && z < h && m[z * w + x];
-      // chessboard distance for roof
-      let dch = null;
-      if (!flat) { dch = new Int16Array(w * h); for (const k of cells) dch[k] = 999; let changed = true, d = 0;
-        for (const k of cells) { const x = k % w, z = (k / w) | 0; if (!inside(x - 1, z) || !inside(x + 1, z) || !inside(x, z - 1) || !inside(x, z + 1) || !inside(x - 1, z - 1) || !inside(x + 1, z + 1) || !inside(x - 1, z + 1) || !inside(x + 1, z - 1)) dch[k] = 0; }
-        while (changed) { changed = false; d++; for (const k of cells) if (dch[k] === 999) { const x = k % w, z = (k / w) | 0; for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (inside(x + dx, z + dz) && dch[(z + dz) * w + x + dx] === d - 1) { dch[k] = d; changed = true; } } if (d > 60) break; } }
+      let RP = null, rSolid = roof, rStair = null;
+      if (!flat) { RP = roofPlan(pl); const pr = pitchedRoof(roof); rSolid = pr.solid; rStair = pr.stair; }
       let doorCand = [];
       for (const k of cells) {
         const lx = k % w, lz = (k / w) | 0, X = lx + x0, Z = lz + z0, gi = Z * S + X;
@@ -991,7 +1100,8 @@ function generateWorld(input, opts, log) {
           }
         }
         if (flat) { ops.add(X, topY, Z, roof, 0); if (edge) ops.add(X, topY + 1, Z, wall, 0); }
-        else { const rise = Math.min(dch[k], cap); for (let kk = 0; kk <= rise; kk++) ops.add(X, topY + kk, Z, roof, 0); }
+        else { const rise = RP.rise[k], f = RP.face[k];
+          for (let kk = 0; kk <= rise; kk++) ops.add(X, topY + kk, Z, kk < rise && RP.gable[k] ? wall : kk === rise && f >= 0 && rStair ? stairs(rStair, f) : rSolid, 0); }
         if (edge && !corner) doorCand.push([X, Z, oN ? 0 : oS ? 1 : oW ? 2 : 3]);
       }
       // door toward nearest road
@@ -1524,6 +1634,7 @@ function bedrockOf(st) {
   if (/_leaves$/.test(n)) return [n, { persistent_bit: ['b', 1], update_bit: ['b', 0] }];
   if (n === 'oak_door') return ['wooden_door', { direction: ['i', DOOR_DIR[p.facing] || 0], door_hinge_bit: ['b', 0], open_bit: ['b', 0], upper_block_bit: ['b', p.half === 'upper' ? 1 : 0] }];
   if (n === 'oak_sign') return ['standing_sign', { ground_sign_direction: ['i', +p.rotation || 0] }];
+  if (/_stairs$/.test(n)) return [n === 'stone_stairs' ? 'normal_stone_stairs' : n, { weirdo_direction: ['i', { east: 0, west: 1, south: 2, north: 3 }[p.facing] || 0], upside_down_bit: ['b', p.half === 'top' ? 1 : 0] }];
   if (n === 'rail') return ['rail', { rail_direction: ['i', p.shape === 'east_west' ? 1 : 0] }];
   if (n === 'oak_fence') return ['oak_fence', {}];
   if (n === 'iron_bars') return ['iron_bars', {}];
