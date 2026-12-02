@@ -1049,8 +1049,15 @@ function generateWorld(input, opts, log) {
     }
     function renderStands(pl) { // stands from the lidar: seating terraces follow the measured surface; only what rises well above the rim (press box, suites, scoreboards) becomes a building
       const { cells, m, w, h, x0, z0, stands, wall } = pl;
-      const Hb = k => { const v = stands[k]; return v >= 3.5 ? Math.round(v) : 0; };
       const inside = (a, b) => a >= 0 && b >= 0 && a < w && b < h && m[b * w + a];
+      const hb = new Int16Array(w * h); for (const k of cells) { const v = stands[k]; hb[k] = v >= 3.5 ? Math.round(v) : 0; }
+      { // stands reach the outside of the stadium; something standing alone on the floor of the bowl (a stage, a crane on survey day) is dropped
+        const seen = new Uint8Array(w * h);
+        for (const k0 of cells) { if (!hb[k0] || seen[k0]) continue; const comp = [k0]; seen[k0] = 1; let edge = false;
+          for (let q = 0; q < comp.length; q++) { const k = comp[q], lx = k % w, lz = (k / w) | 0;
+            for (const [a, b] of [[lx - 1, lz], [lx + 1, lz], [lx, lz - 1], [lx, lz + 1]]) { if (!inside(a, b)) { edge = true; continue; } const j = b * w + a; if (hb[j] && !seen[j]) { seen[j] = 1; comp.push(j); } } }
+          if (!edge) for (const k of comp) hb[k] = 0; } }
+      const Hb = k => hb[k];
       const gOf = k => top[((k / w | 0) + z0) * S + (k % w) + x0], absT = k => gOf(k) + Hb(k);
       // rim height: the median of the outermost ring (dug-in bowls: about street level; raised stands: the top row)
       const ring = []; for (const k of cells) { const lx = k % w, lz = (k / w) | 0; if (!inside(lx - 1, lz) || !inside(lx + 1, lz) || !inside(lx, lz - 1) || !inside(lx, lz + 1)) ring.push(absT(k)); }
@@ -1173,9 +1180,11 @@ function generateWorld(input, opts, log) {
     const cellsOf = pts => { let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (const [x, z] of pts) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
       x0 = Math.max(0, Math.floor(x0)); z0 = Math.max(0, Math.floor(z0)); const w = Math.min(S, Math.ceil(x1) + 1) - x0, h = Math.min(S, Math.ceil(z1) + 1) - z0; if (w <= 0 || h <= 0 || w * h > 9e6) return [];
       const mm = new Uint8Array(w * h); fillPolygon(mm, w, h, pts.map(([x, z]) => [x - x0, z - z0]), 1); const out = []; for (let k = 0; k < w * h; k++) if (mm[k]) out.push((z0 + ((k / w) | 0)) * S + x0 + (k % w)); return out; };
-    const axes = pts => { // principal axis of a shape: center, long unit vector u, right-hand v, half-length, half-width
-      let cx = 0, cz = 0; for (const [x, z] of pts) { cx += x; cz += z; } cx /= pts.length; cz /= pts.length; let sxx = 0, szz = 0, sxz = 0; for (const [x, z] of pts) { sxx += (x - cx) ** 2; szz += (z - cz) ** 2; sxz += (x - cx) * (z - cz); }
-      const th = 0.5 * Math.atan2(2 * sxz, sxx - szz), ux = Math.cos(th), uz = Math.sin(th), vx = -uz, vz = ux; let Lh = 0, Wh = 0; for (const [x, z] of pts) { Lh = Math.max(Lh, Math.abs((x - cx) * ux + (z - cz) * uz)); Wh = Math.max(Wh, Math.abs((x - cx) * vx + (z - cz) * vz)); }
+    const axes = cl => { // principal axis of a filled shape (from its cells, so a ring's repeated closing vertex can't tilt it): center, long unit vector u, right-hand v, half-length, half-width
+      let cx = 0, cz = 0; for (const i of cl) { cx += i % S + 0.5; cz += ((i / S) | 0) + 0.5; } cx /= cl.length; cz /= cl.length; let sxx = 0, szz = 0, sxz = 0;
+      for (const i of cl) { const x = i % S + 0.5 - cx, z = ((i / S) | 0) + 0.5 - cz; sxx += x * x; szz += z * z; sxz += x * z; }
+      const th = 0.5 * Math.atan2(2 * sxz, sxx - szz), ux = Math.cos(th), uz = Math.sin(th), vx = -uz, vz = ux; let Lh = 0, Wh = 0;
+      for (const i of cl) { const x = i % S + 0.5 - cx, z = ((i / S) | 0) + 0.5 - cz; Lh = Math.max(Lh, Math.abs(x * ux + z * uz) + 0.5); Wh = Math.max(Wh, Math.abs(x * vx + z * vz) + 0.5); }
       return { cx, cz, ux, uz, vx, vz, Lh, Wh }; };
     const lineCb = (pts, width, cb) => { const r = Math.max(0.5, width / 2), ri = Math.ceil(r);
       for (let k = 0; k + 1 < pts.length; k++) { const [ax, az] = pts[k], [bx, bz] = pts[k + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.7));
@@ -1185,7 +1194,7 @@ function generateWorld(input, opts, log) {
     let nPitch = 0, nRun = 0;
     // fields
     for (const el of osm) { const t = el.tags || {}; if (!(t.leisure === 'pitch' || t.leisure === 'track')) continue;
-      for (const ring of polysOf(el)) { const pts = ring.map(([la, lo]) => PB(la, lo)); const cl = cellsOf(pts); if (cl.length < 30) continue; const A = axes(pts), sp = String(t.sport || ''); nPitch++;
+      for (const ring of polysOf(el)) { const pts = ring.map(([la, lo]) => PB(la, lo)); const cl = cellsOf(pts); if (cl.length < 30) continue; const A = axes(cl), sp = String(t.sport || ''); nPitch++;
         const hard = /tennis|basketball|pickleball|volleyball|netball/.test(sp) || /asphalt|concrete|acrylic|hard/.test(t.surface || ''), dirt = /dirt|clay|sand/.test(t.surface || ''), track = t.leisure === 'track' || /athletics|running/.test(sp);
         const base = track ? B.terracotta : hard ? B.cyan_terracotta : dirt ? B.coarse_dirt : B.grass_block;
         for (const i of cl) { if (!free(i)) continue; const x = i % S + 0.5, z = ((i / S) | 0) + 0.5, du = (x - A.cx) * A.ux + (z - A.cz) * A.uz, dv = (x - A.cx) * A.vx + (z - A.cz) * A.vz, au = Math.abs(du), av = Math.abs(dv);
